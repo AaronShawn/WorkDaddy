@@ -46,10 +46,12 @@ test('theme choices do not activate official data-theme scopes and robot radios 
 
 test('theme pane restores six radio choices and enabling takeover restores the saved theme', () => {
   const pane = section('function buildThemePane()', 'function buildEnhancePane()');
-  for (const id of ['system', 'default', 'dark', 'eye-care', 'cyber-purple', 'nebula']) {
+  for (const id of ['system', 'default', 'dark', 'eye-care', 'cyber-purple']) {
     assert.ok(pane.includes('name="wbs-theme" value="' + id + '"'));
   }
   assert.match(pane, /<div class="wbs-pcard-title">接管主题<\/div>/);
+  assert.match(pane, /id="wbs-glass-enabled"/);
+  assert.doesNotMatch(pane, /name="wbs-theme" value="nebula"/);
   assert.match(daemon, /if \(state\.themeTakeoverEnabled\) await applyThemeByCdp\(readSavedThemeId\(\)\)/);
 });
 test('account order is centered in the panel and always shows names without numbered rows', () => {
@@ -178,7 +180,7 @@ test('theme takeover off hides every managed theme module and blocks custom them
   const visibility = section('function syncThemeTakeoverVisibility(', '    // 主题 pane 事件绑定');
   assert.match(visibility, /querySelectorAll\('\.wbs-theme-managed'\)/);
   assert.match(visibility, /node\.style\.display = visible \? '' : 'none'/);
-  assert.match(source, /var visible = sessState\.themeTakeover/);
+  assert.match(source, /var visible = !!\(sessState\.themeTakeover/);
   assert.match(source, /if \(!sessState\.themeTakeover/);
 });
 
@@ -214,7 +216,7 @@ test('glass panel controls keep opaque primary colors without changing composer 
 });
 
 test('theme refresh restores only theme radios and ignores a response older than a user selection', async () => {
-  const radios = ['default', 'dark', 'eye-care', 'cyber-purple', 'nebula'].map(value => ({ value, checked: false, closest: () => ({classList: { toggle() {} }}) }));
+  const radios = ['default', 'dark', 'eye-care', 'cyber-purple'].map(value => ({ value, checked: false, closest: () => ({classList: { toggle() {} }}) }));
   const robot = { checked: true };
   let resolve, synced;
   const themePane = { querySelectorAll(selector) {
@@ -232,7 +234,7 @@ test('theme refresh restores only theme radios and ignores a response older than
   const stale = context.loadThemes();
   context.themeSelectionSerial++;
   context.syncThemeSelection('dark');
-  resolve({current:'nebula'});
+  resolve({current:'dark'});
   await stale;
   assert.equal(radios.find(r=>r.checked).value, 'dark');
 });
@@ -323,7 +325,8 @@ for (const nativeComposer of [false, true]) test('theme controls match the clien
   const context = { CAPS: {nativeComposer}, WBS_BRAND: 'WorkDaddy', themePane: {dataset:{}}, wireThemePane() {}, applyAvatar() {} };
   vm.runInNewContext(section('function buildThemePane()', '    // 增强 pane'), context);
   context.buildThemePane();
-  assert.equal((context.themePane.innerHTML.match(/name="wbs-theme"/g) || []).length, nativeComposer ? 3 : 6);
+  assert.equal((context.themePane.innerHTML.match(/name="wbs-theme"/g) || []).length, nativeComposer ? 3 : 5);
+  assert.equal(context.themePane.innerHTML.includes('id="wbs-glass-enabled"'), !nativeComposer);
   assert.equal(context.themePane.innerHTML.includes('接管主题'), !nativeComposer);
   if (nativeComposer) {
     assert.match(context.themePane.innerHTML, /id="wbs-native-theme-card"/);
@@ -454,10 +457,10 @@ test('wallpaper controls are exclusive to the selected frosted theme', () => {
   let loads=0;
   const context = {sessState:{themeTakeover:true}, loadWallpaperRotation() {}, loadWallpapers:()=>loads++, themePane:{querySelector: selector => selector==='#wbs-wallpaper-card'?wallpaper:shadow}};
   vm.runInNewContext(section('function syncWallpaperCardVisibility(', '    // 关闭接管后'),context);
-  for(const id of ['system','default','dark','eye-care','cyber-purple','nebula']) {
+  for(const id of ['system','default','dark','eye-care','cyber-purple']) {
     context.syncWallpaperCardVisibility(id);
-    assert.equal(wallpaper.style.display, id==='nebula'?'':'none');
-    assert.equal(shadow.style.display, wallpaper.style.display);
+    assert.equal(wallpaper.style.display, '');
+    assert.equal(shadow.style.display, '');
   }
   assert.equal(loads,1);
 });

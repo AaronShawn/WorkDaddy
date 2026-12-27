@@ -196,9 +196,7 @@ import sys
 path = sys.argv[1]
 with open(path, encoding='utf-8') as f:
     source = f.read()
-marker = 'discover_workdaddy_workbuddy_app() {'
-if marker not in source:
-    function = r'''discover_workdaddy_workbuddy_app() {
+function = r'''discover_workdaddy_workbuddy_app() {
   local preferred="" candidate name
   local -a matches=()
   case "$PROFILE" in
@@ -233,15 +231,31 @@ if marker not in source:
   return 1
 }
 APP_DISCOVERY_ERROR=""
-discover_workdaddy_workbuddy_app || true
-'''
+discover_workdaddy_workbuddy_app || true'''
+# CI 打包壳取自上一个 Release 的 dmg（scripts/ci-mac-shell.sh），壳里通常已经带着
+# 旧版 discover_workdaddy_workbuddy_app。必须整段替换而不是"仅在缺失时注入"：
+# 否则旧的客户端过滤规则（漏掉 WorkBuddy Code*）会一直留在产物里，国内版在同时
+# 装有 WorkBuddy Code 时被误判为多个客户端，直接提示"未找到应用，启动失败"（issue #39）。
+discovery_pattern = re.compile(
+    r'discover_workdaddy_workbuddy_app\(\) \{.*?\nAPP_DISCOVERY_ERROR=""\ndiscover_workdaddy_workbuddy_app \|\| true',
+    re.S,
+)
+if discovery_pattern.search(source):
+    source = discovery_pattern.sub(lambda _match: function, source, count=1)
+else:
     case_index = source.find('esac')
     if case_index < 0:
         raise SystemExit('macOS launcher 缺少 profile case')
     insert_at = case_index + len('esac')
     source = source[:insert_at] + '\n' + function + source[insert_at:]
 # Historical HelloBuddy processes belong to the WorkDaddy profile only.
-source = source.replace('cleanup_legacy() {', 'cleanup_legacy() {\n  [ "$PROFILE" = workbuddy-cn ] || return 0')
+# 旧壳里这条守卫可能已被重复追加多次，统一收敛为一行，避免产物继续膨胀。
+legacy_header = re.search(r'^cleanup_legacy\(\) \{\n', source, re.M)
+if legacy_header:
+    legacy_guard = '  [ "$PROFILE" = workbuddy-cn ] || return 0\n'
+    rest = source[legacy_header.end():]
+    rest = re.sub(r'^(?:' + re.escape(legacy_guard) + r')+', '', rest)
+    source = source[:legacy_header.end()] + legacy_guard + rest
 source = source.replace('workbuddy-target.js" --profile="$PROFILE"', 'workbuddy-target.js" --resolve --profile="$PROFILE"')
 # 官方安装不应把自身路径作为 custom target 传给 daemon。仅在用户配置了
 # workbuddy-target.json 时设置 override，并让 launchd plist 保持相同边界。
@@ -302,8 +316,17 @@ source = source.replace('osascript -e "quit app \\\"${APP_NAME}\\\"" >/dev/null 
                         'if [ -n "$APP_NAME" ]; then osascript -e "quit app \\\"${APP_NAME}\\\"" >/dev/null 2>&1 || true; fi\nsleep 3\nif [ -n "$APP_BIN" ]; then pkill -f "$APP_BIN" 2>/dev/null || true; fi')
 source = source.replace('if pgrep -f "$APP_BIN" >/dev/null 2>&1; then',
                         'if [ -n "$APP_BIN" ] && pgrep -f "$APP_BIN" >/dev/null 2>&1; then')
-source = source.replace('  notify "WorkDaddy" "未找到 WorkBuddy 应用，启动失败"\n  exit 1',
-                        '  echo "[$(date -u +%FT%TZ)] ${APP_DISCOVERY_ERROR:-未找到 WorkBuddy 应用}: APP_NAME=${APP_NAME} APP_BIN=${APP_BIN}"\n  notify "WorkDaddy" "未找到 WorkBuddy 应用，启动失败"\n  exit 1')
+# 失败分支的诊断日志只保留一行；旧壳里可能已累积了几十行重复日志。
+discovery_log = '  echo "[$(date -u +%FT%TZ)] ${APP_DISCOVERY_ERROR:-未找到 WorkBuddy 应用}: APP_NAME=${APP_NAME} APP_BIN=${APP_BIN}"\n'
+failure_branch = '  notify "WorkDaddy" "未找到 WorkBuddy 应用，启动失败"\n  exit 1'
+source, failure_count = re.subn(
+    r'(?:' + re.escape(discovery_log) + r')*' + re.escape(failure_branch),
+    lambda _match: discovery_log + failure_branch,
+    source,
+    count=1,
+)
+if failure_count != 1:
+    raise SystemExit('macOS launcher 缺少未找到应用的失败分支')
 with open(path, 'w', encoding='utf-8', newline='') as f:
     f.write(source)
 PY
@@ -351,21 +374,29 @@ with open(path, 'w', encoding='utf-8', newline='') as f:
 PY
 # WorkBuddy Code 5.1+ renamed the macOS bundles to WorkBuddy Code CN.app / WorkBuddy Code.app.
 # Keep the previous bundle names as a fallback for older installed clients.
+# 每次构建都按整段 profile case 归一化：旧壳里已经嵌套过多层回退 if，不能继续叠加。
 python3 - "$PACKAGE_APP/Contents/MacOS/launcher" <<'PY'
 from pathlib import Path
+import re
 import sys
 
 path = Path(sys.argv[1])
 source = path.read_text(encoding='utf-8')
 replacements = [
-    ('APP_NAME="CodeBuddy CN"; APP_BIN="/Applications/CodeBuddy CN.app/Contents/MacOS/Electron"',
+    ('codebuddy-cn', 'DEFAULT_UI_PORT=47834',
      'APP_NAME="WorkBuddy Code CN"; APP_BIN="/Applications/WorkBuddy Code CN.app/Contents/MacOS/Electron"; if [ ! -x "$APP_BIN" ]; then APP_NAME="CodeBuddy CN"; APP_BIN="/Applications/CodeBuddy CN.app/Contents/MacOS/Electron"; fi'),
-    ('APP_NAME="CodeBuddy"; APP_BIN="/Applications/CodeBuddy.app/Contents/MacOS/Electron"',
+    ('codebuddy-intl', 'DEFAULT_UI_PORT=47835',
      'APP_NAME="WorkBuddy Code"; APP_BIN="/Applications/WorkBuddy Code.app/Contents/MacOS/Electron"; if [ ! -x "$APP_BIN" ]; then APP_NAME="CodeBuddy"; APP_BIN="/Applications/CodeBuddy.app/Contents/MacOS/Electron"; fi'),
 ]
-for old, new in replacements:
-    if old in source:
-        source = source.replace(old, new, 1)
+for profile, port_marker, canonical in replacements:
+    source, count = re.subn(
+        r'(' + re.escape(profile) + r'\) ).*?(; ' + re.escape(port_marker) + r')',
+        lambda match, text=canonical: match.group(1) + text + match.group(2),
+        source,
+        count=1,
+    )
+    if count != 1:
+        raise SystemExit('macOS launcher 缺少 ' + profile + ' profile case')
 path.write_text(source, encoding='utf-8', newline='')
 PY
 python3 - "$PACKAGE_APP/Contents/MacOS/launcher" "$PACKAGE_APP_NAME" <<'PYBRAND'
@@ -382,7 +413,8 @@ fi
 '''
     if marker not in text:
         raise SystemExit('macOS launcher 缺少 Node.js 能力检查插入点')
-    text = text.replace(marker, guard + marker, 1)
+    if "require('node:sqlite')" not in text:
+        text = text.replace(marker, guard + marker, 1)
 text = text.replace('notify "WorkDaddy"', 'notify "' + brand + '"').replace('with title "WorkDaddy"', 'with title "' + brand + '"')
 file.write_text(text)
 PYBRAND

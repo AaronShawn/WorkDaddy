@@ -246,6 +246,7 @@ test('switchAccountForProfile logs preparation, write completion, and redacted f
   const ctx = {
     captureSessionPins: async () => {},
     codeBuddyNative: null,
+    cdp: { connected: true }, readRendererAccountUid: async () => 'source', isCurrentAccountUid: uid => uid === 'source',
     PROFILE: { kind: 'workbuddy', id: 'workbuddy-cn', dataRoot: '/tmp/persona' },
     DATA_DIR: '/tmp/data',
     AUTH_FILE: '/tmp/auth/workbuddy-desktop.info',
@@ -265,6 +266,9 @@ test('switchAccountForProfile logs preparation, write completion, and redacted f
   assert.ok(logs.some(line => line.includes('[switch] 会话状态与令牌刷新已准备完成 target=target')));
   assert.ok(logs.some(line => line.includes('[switch] 登录态文件已写入 target=target source=source')));
 
+  ctx.readRendererAccountUid = async () => 'different';
+  await assert.rejects(ctx.switchAccountForProfile('target'), /当前账号尚未确认/);
+  ctx.readRendererAccountUid = async () => 'source';
   ctx.switchTo = async () => { throw new Error('auth failed secret-abc123'); };
   await assert.rejects(ctx.switchAccountForProfile('target-fail'), /auth failed/);
   const failure = logs.find(line => line.includes('[switch] 登录态文件写入失败 target=target-fail'));

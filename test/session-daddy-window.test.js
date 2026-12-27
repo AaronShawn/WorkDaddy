@@ -43,6 +43,8 @@ test('Hy4 quota chip detector only activates for Hy4 flash', () => {
   const empty = { getClientRects: () => [], textContent: 'DeepSeek-V4.1-Flash' };
   const hy4 = loadModelDetector({ '.cr-model-selector__trigger-label': visible('Hy4 flash'), '.cr-model-selector__trigger': [empty] });
   assert.equal(hy4.currentSelectedModelIsHy4Flash(), true);
+  const hy41 = loadModelDetector({ '.cr-model-selector__trigger-label': visible('HY4.1 Flash') });
+  assert.equal(hy41.currentSelectedModelIsHy4Flash(), true);
   const node = loadModelDetector({ '.cr-model-selector__trigger-label': visible('DeepSeek-V4.1-Flash'), '.cr-model-selector__trigger': [empty] });
   assert.equal(node.currentSelectedModelIsHy4Flash(), false);
   const hidden = loadModelDetector({ '.cr-model-selector__trigger-label': [empty], '.cr-model-selector__trigger': [] });
@@ -54,6 +56,8 @@ test('quota chip selects the free row for Hy4 Flash and DeepSeek in the selected
   const start = source.indexOf('    function currentSelectedModelIsHy4Flash()');
   const end = source.indexOf('    function ensureHy4QuotaChip()', start);
   const models = [
+    { id: 'hy4.1-flash', name: 'HY4.1 Flash', creditRate: 1, remainPercent: null },
+    { id: 'hy4.1-flash-free', name: 'HY4.1 Flash', creditRate: 0, remainPercent: 76 },
     { id: 'hy4flash', name: 'Hy4 flash', creditRate: 0.03, freeId: '', remainPercent: null },
     { id: 'hy4flash-free', name: 'Hy4 flash', creditRate: 0, freeId: '', remainPercent: 40 },
     { id: 'deepseek-v4.1-flash', name: 'DeepSeek-V4.1-Flash', creditRate: 0, freeId: 'deepseek-v4.1-flash', remainPercent: 75 },
@@ -68,6 +72,7 @@ test('quota chip selects the free row for Hy4 Flash and DeepSeek in the selected
     vm.runInContext(source.slice(start, end), ctx);
     return ctx;
   };
+  assert.equal(load('HY4.1 Flash').selectedModelQuotaRow().id, 'hy4.1-flash-free');
   const hy4 = load('Hy4 flash');
   assert.equal(hy4.selectedModelQuotaRow().id, 'hy4flash-free');
   assert.equal(hy4.modelQuotaRowHasOfficialQuota(hy4.selectedModelQuotaRow()), true);

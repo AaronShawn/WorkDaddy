@@ -88,6 +88,8 @@ test('Windows WorkBuddy 5.14.1+ uses the launched version for CDP on startup and
       for (const env of launches.splice(0)) {
         assert.equal(env.NODE_ENV, enabled ? 'development' : undefined, version);
         assert.equal(env.Node_Env, enabled ? undefined : 'production', version);
+        const authName = id === 'workbuddy-ai' ? 'workbuddy-desktop-ai-dev.info' : 'workbuddy-desktop-dev.info';
+        assert.equal(env.CODEBUDDY_AUTH_FILE_PATH, enabled ? path.join(profile.dataRoot, 'auth', authName) : undefined);
       }
     }
   }

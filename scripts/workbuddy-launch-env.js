@@ -27,13 +27,22 @@ function isForeignConfigValue(value, profileId) {
 }
 
 // Use the binary being launched, since an update can leave profile.targetVersion stale.
-function needsWorkBuddyCdpEnv(profileId, binary, cdpPort) {
-  if (!Number.isInteger(cdpPort) || cdpPort < 1 || cdpPort > 65535) return false;
+// null keeps legacy discovery. A regular and a CDP launch of the same
+// installation can have different authentication ids.
+function workBuddyAuthMode(profile, binary, cdpPort, platform = process.platform) {
+  if (platform !== 'win32' || profile.customTarget || !Object.hasOwn(UPDATE_ORIGINS, profile.id)) return null;
+  const profileId = profile.id;
   const match = /[\\/]versions[\\/](\d+\.\d+\.\d+)(?:\.\d+)?[\\/]([^\\/]+)$/i.exec(binary);
   const exe = profileId === 'workbuddy-ai' ? 'workbuddyai-app.exe' : 'workbuddy-app.exe';
-  if (!match || match[2].toLowerCase() !== exe) return false;
+  if (!match || match[2].toLowerCase() !== exe) return null;
   const [major, minor, patch] = match[1].split('.').map(Number);
-  return major > 5 || (major === 5 && (minor > 14 || (minor === 14 && patch >= 1)));
+  if (major < 5 || (major === 5 && (minor < 14 || (minor === 14 && patch < 1)))) return null;
+  return Number.isInteger(cdpPort) && cdpPort >= 1 && cdpPort <= 65535;
+}
+
+function workBuddyAuthName(profile, development) {
+  const name = path.basename(profile.authFile);
+  return development && !name.endsWith('-dev.info') ? name.slice(0, -5) + '-dev.info' : name;
 }
 
 function getWorkBuddyLaunchEnv(profile, dataDir, platform = process.platform, env = process.env, { binary, cdpPort } = {}) {
@@ -59,7 +68,11 @@ function getWorkBuddyLaunchEnv(profile, dataDir, platform = process.platform, en
     TMP: tempDir,
   };
   // WorkBuddy 5.14.1+ may ignore the CDP switch in production. Scope this to the child.
-  if (needsWorkBuddyCdpEnv(profile.id, binary, cdpPort)) overrides.NODE_ENV = 'development';
+  if (workBuddyAuthMode(profile, binary, cdpPort, platform)) {
+    overrides.NODE_ENV = 'development';
+    // Do not inherit a management/CLI path pointing to the regular client.
+    if (profile.authFile) overrides.CODEBUDDY_AUTH_FILE_PATH = path.join(profile.dataRoot, 'auth', workBuddyAuthName(profile, true));
+  }
   // Windows keys are case-insensitive. Remove aliases before adding canonical
   // names; Node otherwise passes only the first case variant to the child.
   for (const key of Object.keys(childEnv)) {
@@ -76,4 +89,4 @@ function getWorkBuddyLaunchEnv(profile, dataDir, platform = process.platform, en
   return Object.assign(childEnv, overrides);
 }
 
-module.exports = { getWorkBuddyLaunchEnv, isForeignConfigValue };
+module.exports = { getWorkBuddyLaunchEnv, isForeignConfigValue, workBuddyAuthMode, workBuddyAuthName };

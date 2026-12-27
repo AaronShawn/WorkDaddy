@@ -5,7 +5,7 @@
  * 切换后需重启 WorkBuddy 生效。
  */
 'use strict';
-const { defaultDataDir, switchTo } = require('./lib.js');
+const { prepareCliAuth, currentAuthFile, backupCurrent, defaultDataDir, switchTo } = require('./lib.js');
 
 const uid = (process.argv[2] || '').trim();
 if (!uid) {
@@ -14,8 +14,10 @@ if (!uid) {
   process.exit(2);
 }
 
-try {
-  const acct = switchTo(defaultDataDir(), uid);
+prepareCliAuth().then(() => {
+  const dataDir = defaultDataDir();
+  if (currentAuthFile()) backupCurrent(dataDir);
+  const acct = switchTo(dataDir, uid);
   console.log(
     JSON.stringify({
       ok: true,
@@ -25,7 +27,7 @@ try {
     })
   );
   process.exit(0);
-} catch (e) {
+}).catch((e) => {
   console.error('切换失败: ' + e.message);
   process.exit(1);
-}
+});

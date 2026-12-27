@@ -413,8 +413,9 @@ test('switch waits for in-flight refreshes and snapshots live auth before replac
     codeBuddyNative: null,
     PROFILE: { kind: 'workbuddy', dataRoot: '/tmp/persona' },
     DATA_DIR: '/tmp/data',
+    cdp: { connected: false },
     AUTH_FILE: '/tmp/auth/workbuddy-desktop.info',
-    fs: { existsSync: () => true },
+    fs: { existsSync: () => false },
     log() {},
     listAccounts: () => [],
     currentAccount: () => ({ uid: 'source' }),
@@ -442,4 +443,14 @@ test('switch waits for in-flight refreshes and snapshots live auth before replac
     'backup:rotated-source',
     'switch:target:rotated-target',
   ]);
+});
+
+test('an unreadable live file never triggers a refresh using the stale backup', async t => {
+  const h = daemonHarness(t, {
+    currentAccount: () => ({ uid: 'fixture' }),
+    readLiveAuthSnapshot: () => null,
+  });
+  const result = await h.refresh('fixture', { dailyKeepalive: true, force: true });
+  assert.equal(result.error, 'live-auth-unavailable');
+  assert.equal(h.counts(), 0);
 });

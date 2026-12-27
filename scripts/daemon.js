@@ -43,7 +43,7 @@ const {
   updateVideoInRenderer, disposeVideoInRenderer,
 } = require('./wallpaper-video');
 const { readClientLaunchSettings, setClientLaunchSettings, getClientLaunchArgs } = require('./client-launch-settings.js');
-const { getWorkBuddyLaunchEnv } = require('./workbuddy-launch-env.js');
+const { getWorkBuddyLaunchEnv, workBuddyAuthMode } = require('./workbuddy-launch-env.js');
 const { inspectClientTemp, requestClientTempCleanup, runPendingClientTempCleanup } = require('./client-temp.js');
 const PROBE_CLIENT_RUNNING = process.argv.includes('--probe-client-running');
 const {
@@ -83,18 +83,22 @@ try { wsLib = require('ws'); } catch (_) {
 const WebSocketCtor = globalThis.WebSocket || (wsLib && (wsLib.WebSocket || wsLib));
 const {
   AUTH_FILE,
+  setWorkBuddyAuthMode,
+  getWorkBuddyAuthMode,
+  clientAuthFiles,
+  activeAuthFileName,
+  isInactiveAuthName,
+  isInactiveAuthAccount,
   authDir,
   authFileOverrideNotice,
   authMirrorPath,
   authStoragePaths,
-  listAuthRecords,
   currentAuthFile,
   resolveCurrentAuth,
   resolveLogoutAuth,
   defaultDataDir,
   logFile,
   ensureDirs,
-  readAuthFile,
   parseAuthJson,
   backupCurrent,
   readLiveAuthSnapshot,
@@ -716,9 +720,10 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         8 天以后按 8-30/31-90/90+ 聚合分组（可展开逐日）、条长按最大值归一、
 //         按紧迫度分档配色并增加到期概览/图例与「按天/按账号」双视图；
 //         仅面板脚本与测试变化，无需递增客户端侧逻辑。
+// 1.15.1：按 WorkBuddy 启动模式隔离认证文件，校验额度和共享池归属。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.15.0';
-const DAEMON_BUILD_ID = 'release-1.15.0-credit-summary-redesign';
+const DAEMON_VERSION = '1.15.1';
+const DAEMON_BUILD_ID = 'release-1.15.1-workbuddy-auth-isolation-pool-guard';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -748,6 +753,14 @@ const CDP_PORT_HINT = process.env.WBSWITCH_CDP_PORT
   ? parseInt(process.env.WBSWITCH_CDP_PORT, 10)
   : (Number(PROFILE.cdp && PROFILE.cdp.port) || PROFILE_CDP_PORT[PROFILE.id] || null);
 const CDP_PORT_FILE = path.join(DATA_DIR, 'cdp-port.json');
+// 启动器可能先拉起 daemon，再启动客户端。沿用启动器解析实际二进制的规则，
+// CDP 连接/自动更新后重新计算，不以 daemon 的 NODE_ENV 或 .info 修改时间猜测。
+function selectWorkBuddyAuthMode(port, binary) {
+  if (!IS_WIN || PROFILE.kind !== 'workbuddy' || PROFILE.customTarget) return;
+  const target = binary || resolveOfficialWindowsBinary(PROFILE.appPath, PROFILE.id, { platform: 'win32' }).binary;
+  setWorkBuddyAuthMode(workBuddyAuthMode(PROFILE, target, port));
+}
+selectWorkBuddyAuthMode(CDP_PORT_HINT);
 const UI_PORT_FILE = path.join(DATA_DIR, 'ui-port.json');
 const API_TOKEN_FILE = path.join(DATA_DIR, '.api-token');
 const BACKGROUND_BLUR_FILE = path.join(DATA_DIR, 'background-blur.json');
@@ -787,7 +800,7 @@ async function refreshAccountBilling(uid, options = {}) {
   let token = String(options.token || '').trim();
   if (!token) {
     try {
-      const raw = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(accountBackupFile(accountUid), 'utf8')));
+      const raw = readAccountForRequest(accountUid);
       token = wdCompatAuthToken(raw && raw.auth);
     } catch (_) { token = ''; }
   }
@@ -812,9 +825,16 @@ async function refreshAccountBilling(uid, options = {}) {
   return task;
 }
 
-function readAccountTokenForQuota(uid) {
+async function readAccountTokenForQuota(uid) {
+  if (PROFILE.kind === 'workbuddy') {
+    const renderer = cdp.connected && await readRendererAccountUid().catch(() => '');
+    if (!cdp.connected || renderer !== uid) return '';
+    const live = readLiveAuthSnapshot(DATA_DIR, uid);
+    return live ? wdCompatAuthToken(live.root.auth) : '';
+  }
   const file = accountBackupFile(uid);
   const raw = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(file, 'utf8')));
+  if (accountIdentity(raw.account) !== uid) return '';
   return wdCompatAuthToken(raw && raw.auth) || '';
 }
 
@@ -2258,7 +2278,7 @@ function saveSeamlessAccount(tokenData, accData, accountSnapshot) {
     nickname: accData.nickname || '',
     uin: accData.uin || '',
     phone: accData.phoneNumber || '',
-    authFileName: AUTH_FILE ? String(AUTH_FILE).replace(/^.*[\\/]/, '') : '',
+    authFileName: activeAuthFileName(),
     authDomain: normalizeAuthDomain(session.auth.domain),
     authIssuer: tokenIssuerOrigin(session.auth.accessToken),
   });
@@ -2921,7 +2941,7 @@ async function readRendererAccountUid() {
       } catch (_) { return null; }
     })()`,
     awaitPromise: true, returnByValue: true,
-  });
+  }, 0, { timeoutMs: 3000 });
   const profile = result && result.result ? result.result.value : null;
   if (!profile || typeof profile !== 'object') return '';
   return accountIdentity(profile);
@@ -2931,15 +2951,20 @@ async function readRendererAccountUid() {
 // 待迁移状态落盘，daemon 重启后继续处理。
 const OWNERSHIP_MIGRATION_FILE = path.join(DATA_DIR, 'ownership-migration.json');
 const ownershipMigration = createOwnershipMigration({
-  confirm: (uid) => pollRendererAccount({
-    expectedUid: uid,
-    read: readRendererAccountUid,
-    isConnected: () => !!cdp.connected,
-    sleep,
-  }),
+  confirm: async (uid) => {
+    if (!sharedSessionPoolEnabled() || !isCurrentAccountUid(uid)) return 'obsolete';
+    const outcome = await pollRendererAccount({
+      expectedUid: uid,
+      read: readRendererAccountUid,
+      isConnected: () => !!cdp.connected && isCurrentAccountUid(uid),
+      sleep,
+    });
+    return isCurrentAccountUid(uid) ? outcome : 'obsolete';
+  },
   migrate: async (uid) => {
     if (!(typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled())) return null;
     const migrated = await migrateSharedPoolOwnership(uid, 'shared-pool-switch');
+    await assertSharedPoolAccount(uid);
     migrateAutomationOwnership(uid);
     if (typeof refreshWorkBuddySessionList === 'function') refreshWorkBuddySessionList(uid, 'shared-pool-switch').catch(() => {});
     return migrated;
@@ -2947,7 +2972,9 @@ const ownershipMigration = createOwnershipMigration({
   log,
   onChange: (state) => {
     try {
-      if (state) replaceFileWithRetry(OWNERSHIP_MIGRATION_FILE, JSON.stringify(state), 0o600);
+      if (state) replaceFileWithRetry(OWNERSHIP_MIGRATION_FILE, JSON.stringify({
+        ...state, authFileName: activeAuthFileName(),
+      }), 0o600);
       else { try { fs.unlinkSync(OWNERSHIP_MIGRATION_FILE); } catch (_) {} }
     } catch (error) {
       log('[shared-pool-switch] 归属迁移状态写入失败: ' + (error && error.message ? error.message : error));
@@ -2998,7 +3025,8 @@ function restorePendingOwnershipMigration() {
     let queued = 0;
     for (const item of items) {
       const uid = String(item && item.uid || '').trim();
-      if (!uid) continue;
+      if (!uid || saved.failed || !sharedSessionPoolEnabled() || !isCurrentAccountUid(uid)) continue;
+      if (saved.authFileName !== activeAuthFileName()) continue;
       log('[shared-pool-switch] 恢复未完成归属迁移 uid=' + uid.slice(0, 8));
       ownershipMigration.enqueue(uid);
       queued++;
@@ -3026,6 +3054,12 @@ async function switchAccountForProfile(uid, options = {}) {
   if (!codeBuddyNative) {
     const targetUid = String(uid || '');
     let sourceUid = String((currentAccount() || {}).uid || '');
+    if (sourceUid && PROFILE.kind === 'workbuddy' && cdp.connected && !options.restore) {
+      const renderer = await readRendererAccountUid().catch(() => '');
+      if (!renderer || renderer !== sourceUid || !isCurrentAccountUid(sourceUid)) {
+        throw new Error('WorkBuddy 当前账号尚未确认，请稍后再切换');
+      }
+    }
     const sharing = PROFILE.kind === 'workbuddy' ? syncSharedPersonaForSwitch({ dataRoot: PROFILE.dataRoot,
       backupRoot: DATA_DIR, accounts: listAccounts(DATA_DIR), sourceUid, targetUid }) : null;
     if (sharing && sharing.resumed) log('[switch] 共享个性化来源已变化，已按上次共享副本继续同步');
@@ -3034,11 +3068,12 @@ async function switchAccountForProfile(uid, options = {}) {
     // 切走后旧账号的备份仍是过期凭据，切回时会因 revoked 掉登录（issue #23）。
     // 进行中的刷新已在函数开头全部等待落盘，这里只读取当前最新登录文件。
     sourceUid = String((currentAccount() || {}).uid || '') || sourceUid;
-    if (typeof fs !== 'undefined' && typeof backupCurrent === 'function' && sourceUid &&
-        typeof AUTH_FILE === 'string' && AUTH_FILE && fs.existsSync(AUTH_FILE)) {
+    if (typeof backupCurrent === 'function' && sourceUid) {
       try { backupCurrent(DATA_DIR, log); }
       catch (error) {
         log(`[switch] 切换前备份当前账号失败: ${error && error.message || error}`);
+        if (sharing && sharing.rollback) sharing.rollback();
+        throw new Error('备份当前登录账号失败，已中止切换');
       }
     }
     let switched;
@@ -3052,29 +3087,11 @@ async function switchAccountForProfile(uid, options = {}) {
       if (sharing && sharing.rollback) sharing.rollback();
       throw error;
     }
-    // 先完成登录态切换，再把会话归属迁到新账号。迁移失败不影响登录，
-    // 但会把错误回传给面板，避免用户以为会话已经跟随。
-    let sharedPoolMigration = null;
-    let sharedPoolMigrationError = '';
-    if ((typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled()) && !options.skipSessionMigration) {
-      if (!cdp.connected) {
-        // 没有 CDP 时无法确认 renderer 账号：保持原行为，凭据写入后直接迁移。
-        try {
-          sharedPoolMigration = await migrateSharedPoolOwnership(uid, 'shared-pool-switch');
-        } catch (error) {
-          sharedPoolMigrationError = error.message;
-          log('[shared-pool-switch] 会话归属迁移失败: ' + error.message);
-        }
-        try { migrateAutomationOwnership(uid); }
-        catch (error) { log('[shared-pool-switch] 定时任务归属迁移失败: ' + error.message); }
-        if (sharedPoolMigration && typeof refreshWorkBuddySessionList === 'function') refreshWorkBuddySessionList(uid, 'shared-pool-switch').catch(() => {});
-      } else {
-        // renderer 账号可能还停留在旧账号：确认 uid 后再迁移。切号接口先返回成功，
-        // 5 秒未确认由后台重试队列补迁移，不阻塞用户。
-        ownershipMigration.enqueue(uid);
-      }
+    // 写入文件不代表客户端已接收新身份。断连时同样等待 renderer 确认。
+    if (typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled() && !options.skipSessionMigration) {
+      ownershipMigration.enqueue(uid);
     }
-    return Object.assign(switched, { sharedPoolMigration, sharedPoolMigrationError });
+    return Object.assign(switched, { sharedPoolMigration: null, sharedPoolMigrationError: '' });
   }
   await syncCodeBuddyAuth();
   if (fs.existsSync(AUTH_FILE)) backupCurrent(DATA_DIR, log);
@@ -3133,7 +3150,10 @@ if (AUTH_FILE) {
   for (const watchDir of watchedDirs) {
     try {
       fs.watch(watchDir, (event, filename) => {
-        if (filename && !/\.info$/i.test(String(filename))) return;
+        if (filename) {
+          const name = String(filename).replace(/\.logged-out$/i, '');
+          if (!/\.info$/i.test(name) || isInactiveAuthName(name)) return;
+        }
         scheduleBackup('auth-directory-change');
       });
     } catch (e) {
@@ -3142,13 +3162,15 @@ if (AUTH_FILE) {
   }
   // 固定路径轮询保留给显式 WBSWITCH_AUTH_FILE 和不支持目录事件的文件系统；
   // 5.13+ 的镜像目录可能在 daemon 启动后才创建，文件轮询同样覆盖它。
-  const polledAuthFiles = [AUTH_FILE];
-  if (mirrorAuthFile && path.resolve(mirrorAuthFile) !== path.resolve(AUTH_FILE)) polledAuthFiles.push(mirrorAuthFile);
-  for (const polledAuthFile of polledAuthFiles) {
-    fs.watchFile(polledAuthFile, { interval: WATCH_INTERVAL }, (cur, prev) => {
-      if (!fs.existsSync(polledAuthFile)) return;
-      if (cur.mtimeMs !== prev.mtimeMs) scheduleBackup('file-change');
-    });
+  const polledAuthFiles = new Set([AUTH_FILE, ...clientAuthFiles(true), ...clientAuthFiles(false)]);
+  if (mirrorAuthFile) polledAuthFiles.add(mirrorAuthFile);
+  for (const file of polledAuthFiles) {
+    for (const polledAuthFile of [file, file + '.logged-out']) {
+      fs.watchFile(polledAuthFile, { interval: WATCH_INTERVAL }, (cur, prev) => {
+        if (isInactiveAuthName(path.basename(file))) return;
+        if (cur.mtimeMs !== prev.mtimeMs) scheduleBackup('file-change');
+      });
+    }
   }
 }
 
@@ -3518,6 +3540,7 @@ async function connectCdp() {
     ws.onopen = () => {
       cdp.ws = ws;
       cdp.connected = true;
+      selectWorkBuddyAuthMode(cdp.port);
       cdp.error = null;
       cdp.targetUrl = target.url || '';
       cdp.targetTitle = target.title || '';
@@ -3532,6 +3555,7 @@ async function connectCdp() {
       cdpSend('Runtime.enable').catch(() => {});
       // 刚连上说明应用刚启动/刚登录，立刻同步一次 + 注入右下角组件
       setTimeout(() => scheduleBackup('cdp-connect'), 800);
+      if (PROFILE.kind === 'workbuddy') startupKeyReady.then(alignSharedPoolOnStartup);
       setTimeout(() => {
         injectWidget('connect').catch((e) => log(`[cdp] 注入失败: ${e.message}`));
         // 清理可能残留的历史「运行期间隐藏面板」临时样式（1.1.73 及更早用 wbs-auto-hide-ui；
@@ -4086,7 +4110,16 @@ async function cdpLoop() {
     // 不静默杀进程；恢复由用户在状态页一键触发（POST /api/client/relaunch）。
     try {
       // clientRunning 已由后台一次性子进程刷新，避免 cdpLoop 周期性阻塞事件循环。
+      const lost = clientDebugState.needsDebugRelaunch;
       updateClientDebugState({ cdpConnected: cdp.connected, cdpReachable: cdp.endpointReachable, clientRunning: clientRunningState.value });
+      if (!lost && clientDebugState.needsDebugRelaunch && IS_WIN && PROFILE.kind === 'workbuddy' && !PROFILE.customTarget) {
+        // CDP 暂时断连不等于普通启动。只在已验证的主进程确实没有调试参数时换回普通登录位。
+        const processes = verifiedWindowsWorkBuddyProcesses(resolveWorkBuddyBinary());
+        const main = processes.find(p => !p.Arguments.some(arg => arg.startsWith('--type=')));
+        if (main && !main.Arguments.some(arg => arg.startsWith('--remote-debugging-port'))) {
+          selectWorkBuddyAuthMode(null, main.ExecutablePath);
+        }
+      }
     } catch (e) {
       log(`[cdp] 客户端状态探测异常: ${e.message}`);
     }
@@ -5019,12 +5052,12 @@ const CHECKIN_REQUEST_TIMEOUT_MS = 12000;
 // 声明式自动化任务：任务 JSON 只保存步骤，不保存账号 Token；运行时按账号上下文
 // 读取受管备份并把凭据限制在一次 HTTP 请求内。第三方代码执行不在此模块范围内。
 const growthStreakCache = createGrowthStreakCache(async (uid) => {
-  const raw = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(accountBackupFile(uid), 'utf8'))); // [wd-compat]
+  const raw = readAccountForRequest(uid);
   const auth = raw && raw.auth || {};
   return fetchGrowthStreak(wdCompatAuthToken(auth), { apiHost: PROFILE.apiHost });
 });
 const dailyProgressCache = createDailyProgressCache(async (uid) => {
-  const raw = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(accountBackupFile(uid), 'utf8'))); // [wd-compat]
+  const raw = readAccountForRequest(uid);
   const auth = raw && raw.auth || {};
   const token = wdCompatAuthToken(auth);
   if (!token) throw new Error('备份中无 accessToken');
@@ -5049,7 +5082,7 @@ async function activateGrowthForUid(uid) {
     error.statusCode = 404;
     throw error;
   }
-  const j = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(file, 'utf8'))); // [wd-compat]
+  const j = readAccountForRequest(uid);
   const tk = wdCompatAuthToken(j.auth);
   if (!tk) {
     const error = new Error('备份中无 accessToken');
@@ -5074,7 +5107,7 @@ async function automationAccountStatus(account, fields) {
   if (!target || !target.uid) throw new Error('没有可用账号');
   const file = accountBackupFile(target.uid);
   if (!fs.existsSync(file)) throw new Error('账号备份不存在');
-  const raw = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(file, 'utf8'))); // [wd-compat]
+  const raw = readAccountForRequest(target.uid);
   const auth = raw && raw.auth && typeof raw.auth === 'object' ? raw.auth : {};
   const result = { uid: target.uid, isPrimary: primaryAccountStore.get() === target.uid, checkin: {}, activity: {}, credits: {} };
   const wanted = Array.isArray(fields) && fields.length ? fields : ['checkin.today', 'activity.today'];
@@ -5199,6 +5232,17 @@ async function automationDomAction(op, locator, detail) {
   if (op === 'dom.press') { const key = String(detail && detail.key || 'Enter'); await cdpSend('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key }); await cdpSend('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key }); }
   return { ok: true };
 }
+function readAccountForRequest(uid) {
+  if (PROFILE.kind === 'workbuddy' && isCurrentAccountUid(uid)) {
+    const live = readLiveAuthSnapshot(DATA_DIR, uid);
+    if (!live) throw new Error('当前账号凭据不可用');
+    return live.root;
+  }
+  const raw = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(accountBackupFile(uid), 'utf8')));
+  const record = parseAuthJson(raw, { strict: false });
+  if (!record || record.accountId !== String(uid)) throw new Error('账号备份标识不匹配');
+  return raw;
+}
 async function automationHttpRequest(request, account) {
   const url = new URL(String(request.url || ''));
   if (!/^https?:$/.test(url.protocol)) throw new Error('HTTP URL 仅支持 http(s)');
@@ -5207,7 +5251,8 @@ async function automationHttpRequest(request, account) {
   if (request.headers && typeof request.headers === 'object') Object.keys(request.headers).slice(0, 40).forEach((key) => { if (!/^(authorization|cookie|proxy-authorization)$/i.test(key)) headers[key] = String(request.headers[key]).slice(0, 2000); });
   if (account && account.uid) {
     assertAccountRequestUrl(url, PROFILE.apiHost);
-    const raw = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(accountBackupFile(account.uid), 'utf8'))); const auth = raw && raw.auth && typeof raw.auth === 'object' ? raw.auth : {}; // [wd-compat]
+    const raw = readAccountForRequest(account.uid);
+    const auth = raw.auth || {};
     const token = wdCompatAuthToken(auth); if (!token) throw new Error('账号凭据暂不可用'); headers.authorization = 'Bearer ' + token;
   }
   if (request.isCancelled && request.isCancelled()) throw new Error('任务已停止');
@@ -5497,7 +5542,7 @@ function automationSwitchAccount(account, options = {}) {
       releaseRendererReload = beginRendererReloadPriority();
       await preserveAccountSwitchTheme(uid);
       if (options.isCancelled && options.isCancelled()) throw new Error('任务已停止');
-      const acct = await switchAccountForProfile(uid);
+      const acct = await switchAccountForProfile(uid, { restore: !!options.restore });
       log(`[automation-switch] 登录态切换完成 source=${sourceUid || '-'} target=${String((acct && acct.uid) || uid).slice(0, 64)} elapsed=${Math.max(0, Date.now() - automationStartedAt)}ms`);
       let automationSync = { enabled: false, copied: 0, skipped: 0, total: 0 };
       let officialAutomationSync = { enabled: false, copied: 0, skipped: 0, total: 0 };
@@ -6175,7 +6220,7 @@ function startAutomationRun(task, event = null) {
         },
         send: async (uid, message) => {
           if (isCancelled()) throw new Error('用户停止任务');
-          const raw = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(accountBackupFile(uid), 'utf8'))); // [wd-compat]
+          const raw = readAccountForRequest(uid);
           const auth = raw.auth || {};
           const token = wdCompatAuthToken(auth);
           if (!token) throw new Error('主账号凭据不可用');
@@ -6478,9 +6523,22 @@ async function performAccountTokenRefresh(uid, options) {
       ? cached.root
       : wdCompatDecryptAuthJson(JSON.parse(sourceText)); // 保留原信封作为写入模板。
     if (cached && cached.signature !== sourceSignature) backupAuthRuntimeCache.delete(uid);
+    if (typeof parseAuthJson === 'function' && parseAuthJson(root, { strict: false })?.accountId !== String(uid)) {
+      return { root: null, error: 'account-identity-mismatch' };
+    }
+    if (!isCurrent && typeof isInactiveAuthAccount === 'function' && isInactiveAuthAccount(uid)) {
+      return { root, skipped: true, reason: 'inactive-client-session' };
+    }
     if (cached && cached.signature === sourceSignature && cached.pendingPersistence) {
+      if (cached.liveSnapshot) {
+        const latest = readLiveAuthSnapshot(DATA_DIR, uid);
+        if (!latest || latest.file !== cached.liveSnapshot.file || latest.text !== cached.liveSnapshot.text) {
+          backupAuthRuntimeCache.delete(uid);
+          return { root: null, error: 'account-changed-during-refresh' };
+        }
+      }
       const persisted = persistRefreshedAccount(uid, file, root, stored, sourceSignature, sourceText);
-      if (persisted.persisted && (isCurrent || isCurrentAccountUid(uid))) return Object.assign(persisted, await syncRefreshedLiveAuth(uid, root, null));
+      if (persisted.persisted && (isCurrent || isCurrentAccountUid(uid))) return Object.assign(persisted, await syncRefreshedLiveAuth(uid, root, cached.liveSnapshot));
       return persisted;
     }
   } catch (_) {
@@ -6509,6 +6567,8 @@ async function performAccountTokenRefresh(uid, options) {
         root = live.root;
         stored = live.stored;
         encryptedAtRest = wdCompatContainsEncryptedFields(stored);
+      } else {
+        return { root: null, error: 'live-auth-unavailable' };
       }
     }
   }
@@ -6553,8 +6613,14 @@ async function performAccountTokenRefresh(uid, options) {
     log(`[token-refresh] 账号 ${uid} 刷新失败: ${redactLogText(result.error, 300)}`);
     return { root, refreshed: false, error: result.error };
   }
+  if (liveSnapshot) {
+    const latest = readLiveAuthSnapshot(DATA_DIR, uid);
+    if (!latest || latest.file !== liveSnapshot.file || latest.text !== liveSnapshot.text) {
+      return { root: null, refreshed: false, error: 'account-changed-during-refresh' };
+    }
+  }
   const nextRoot = Object.assign({}, root, { auth: result.auth });
-  backupAuthRuntimeCache.set(uid, { signature: sourceSignature, root: nextRoot, pendingPersistence: true });
+  backupAuthRuntimeCache.set(uid, { signature: sourceSignature, root: nextRoot, liveSnapshot, pendingPersistence: true });
   const persistedResult = persistRefreshedAccount(uid, file, nextRoot, stored, sourceSignature, sourceText);
   if (!persistedResult.persisted) return persistedResult;
   if (isCurrent || isCurrentAccountUid(uid)) return Object.assign(persistedResult, await syncRefreshedLiveAuth(uid, nextRoot, liveSnapshot));
@@ -8319,6 +8385,7 @@ async function sharedPoolOwnershipSummary() {
   const account = currentAccount() || {};
   const currentUid = String(account.uid || '').trim();
   try {
+    await assertSharedPoolAccount(currentUid);
     const rows = await sqliteQuery(
       "SELECT user_id, COUNT(*) AS count FROM sessions WHERE deleted_at IS NULL AND COALESCE(is_background_automation, 0) = 0 GROUP BY user_id;",
       []
@@ -8408,6 +8475,13 @@ function scheduleSharedPoolBackupRestore() {
   })();
   return true;
 }
+async function assertSharedPoolAccount(uid) {
+  if (PROFILE.kind !== 'workbuddy') return;
+  const renderer = cdp.connected && await readRendererAccountUid().catch(() => '');
+  if (!uid || !cdp.connected || renderer !== uid || String((currentAccount() || {}).uid || '') !== uid) {
+    throw new Error('尚未确认 WorkBuddy 当前账号，已暂停共享池操作');
+  }
+}
 async function migrateSharedPoolOwnership(targetUid, reason = 'shared-pool') {
   return runOwnershipMigrationExclusive(() => migrateSharedPoolOwnershipExclusive(targetUid, reason));
 }
@@ -8441,6 +8515,7 @@ async function migrateSharedPoolOwnershipExclusive(targetUid, reason = 'shared-p
     labels.push('events');
   }
   if (!statements.length) return { sessions: 0, spaces: 0, events: 0 };
+  await assertSharedPoolAccount(targetUid);
   const results = await SESSION_DB.transaction(statements);
   const moved = {};
   labels.forEach((label, index) => { moved[label] = Number(results[index] && results[index].changes) || 0; });
@@ -8618,6 +8693,7 @@ async function enableSharedSessionPool(options = {}) {
   const uid = String(account.uid || '').trim();
   if (!uid) throw new Error('当前账号不可用，无法开启共享会话池');
   assertSessionAccountIdentity(uid);
+  await assertSharedPoolAccount(uid);
   const existing = readSharedSessionPool(DATA_DIR);
   if (existing.enabled) {
     const migrated = await migrateSharedPoolOwnership(uid, 'shared-pool-normalize').catch(error => {
@@ -8662,6 +8738,7 @@ async function enableSharedSessionPool(options = {}) {
     let freedBytes = 0;
     if (!isCodeBuddyPool) {
       try {
+        await assertSharedPoolAccount(uid);
         const removal = await removeSharedPoolDuplicates(plan, sizeById);
         removed = removal.removed;
         freedBytes = removal.freedBytes;
@@ -8702,6 +8779,7 @@ async function healSharedPoolDuplicatesOnce(reason = 'shared-pool-startup') {
   const { plan, sizeById } = await computeSharedPoolDedupePlan(uid, lineages, rows, '');
   let removal = { removed: 0, freedBytes: 0 };
   if (plan.remove.length) {
+    await assertSharedPoolAccount(uid);
     backupSharedPoolState({
       appDataDir: DATA_DIR,
       sessionDbPath: PROFILE.sessionDb,
@@ -11179,7 +11257,8 @@ function currentAccount() {
   try {
     const resolution = resolveCurrentAuth();
     if (!resolution.file || resolution.ambiguous) return null;
-    const c = readAuthFile(resolution.file);
+    const c = resolution.record;
+    if (!c) return null;
     const a = (c.raw && c.raw.auth) || {};
     return {
       uid: c.accountId || c.uid,
@@ -14166,7 +14245,7 @@ async function refreshCreditRotationAccounts(currentUid, currentResult) {
     const results = await Promise.all(batch.map(async (account) => {
       const uid = String(account.uid);
       if (uid === currentUid) return { uid, nickname: account.nickname || '', creditSegments: currentResult.segments };
-      const raw = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(accountBackupFile(uid), 'utf8'))); // [wd-compat]
+      const raw = readAccountForRequest(uid);
       const token = wdCompatAuthToken(raw && raw.auth);
       if (!token) throw new Error('账号凭证不可用');
       const result = await fetchCredits(token, raw.account || {});
@@ -14834,11 +14913,15 @@ function handleApi(req, res) {
   }
 
   if (req.method === 'POST' && p === '/api/delete') {
-    return readBody(req).then((body) => {
+    return readBody(req).then(async (body) => {
       const uid = (body.uid || '').trim();
       if (!uid) return json(res, 400, { ok: false, error: '缺少 uid' });
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) return json(res, 400, { ok: false, error: 'uid 格式无效' });
       try {
+        if (PROFILE.kind === 'workbuddy' && cdp.connected) {
+          const renderer = await readRendererAccountUid().catch(() => '');
+          if (!renderer || renderer === uid) throw new Error('不能删除当前登录或尚未确认的账号');
+        }
         const wasPrimary = primaryAccountStore.get() === uid;
         const r = deleteAccount(DATA_DIR, uid, log);
         if (wasPrimary) primaryAccountStore.set('');
@@ -14878,6 +14961,8 @@ function handleApi(req, res) {
         // 必须先停宿主：优雅退出可能把内存中的旧身份重新写回登录文件。
         await quitWorkBuddy();
         quit = true;
+        pendingSwitchUid = '';
+        if (currentAuthFile()) backupCurrent(DATA_DIR, log);
         const markerTime = new Date().toISOString();
         let removed = 0;
         for (const authFile of authFiles) {
@@ -15002,6 +15087,7 @@ function handleApi(req, res) {
         // 客户端进程是否在跑 / 调试端口是否可达 / 是否命中"更新后丢失调试端口"状态
         // running 由后台定时刷新（refreshClientRunning），请求线程直读缓存，不再同步探测
         running: clientRunningState.value,
+        developmentAuth: getWorkBuddyAuthMode(),
         cdpReachable: cdp.connected || cdp.endpointReachable,
         needsDebugRelaunch: clientDebugState.needsDebugRelaunch,
         debugStateUpdatedAt: clientDebugState.updatedAt || null,
@@ -15046,13 +15132,16 @@ function handleApi(req, res) {
       // 切号待重启时，客户端的 auth 副本会被它退出时的内存身份覆盖；
       // 在启动新进程之前按目标账号再写一次，重启后才真正落到新账号（#6）。
       if (pendingSwitchUid) {
+        selectWorkBuddyAuthMode(CDP_PORT_HINT, resolveWorkBuddyBinary());
         const uid = pendingSwitchUid;
         pendingSwitchUid = '';
         try {
           const reapplied = await switchTo(DATA_DIR, uid, log);
+          if (sharedSessionPoolEnabled()) ownershipMigration.enqueue(uid);
           log(`[switch] 客户端退出后已重写登录文件（${(reapplied && reapplied.nickname) || uid}），重启后生效`);
         } catch (e) {
           log(`[switch] 重启前重写登录文件失败: ${e.message}`);
+          throw new Error('重启前写入目标账号失败，请重新打开客户端并确认账号');
         }
       }
       await relaunchWorkBuddy();
@@ -15342,7 +15431,7 @@ function handleApi(req, res) {
       try {
         const file = accountBackupFile(uid);
         if (!fs.existsSync(file)) return json(res, 404, { ok: false, error: '账号备份不存在' });
-        const j = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(file, 'utf8'))); // [wd-compat]
+        const j = readAccountForRequest(uid);
         const accountMeta = listAccounts(DATA_DIR).find(account => account.uid === uid);
         if (isAccountIdentityExpired(accountMeta)) return json(res, 401, { ok: false, expired: true, error: '登录身份过期' });
         const tk = wdCompatAuthToken(j.auth);
@@ -15394,7 +15483,7 @@ function handleApi(req, res) {
       try {
         const file = accountBackupFile(uid);
         if (!fs.existsSync(file)) return json(res, 404, { ok: false, error: '账号备份不存在' });
-        const raw = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(file, 'utf8'))); // [wd-compat]
+        const raw = readAccountForRequest(uid);
         const token = wdCompatAuthToken(raw && raw.auth);
         if (!token) return json(res, 400, { ok: false, error: '备份中无 accessToken' });
         const refreshed = await fetchCredits(token, raw.account || {});
@@ -16801,6 +16890,7 @@ function handleApi(req, res) {
           if (!account.uid) return json(res, 400, { ok: false, error: '当前没有可用的登录账号' });
           if (!(typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled())) return json(res, 400, { ok: false, error: '共享会话池未开启' });
           const migrated = await migrateSharedPoolOwnership(account.uid, 'shared-pool-reclaim');
+          await assertSharedPoolAccount(account.uid);
           try { migrateAutomationOwnership(account.uid); }
           catch (error) { log('[shared-pool-reclaim] 定时任务归属迁移失败: ' + error.message); }
           if (typeof refreshWorkBuddySessionList === 'function') refreshWorkBuddySessionList(account.uid, 'shared-pool-reclaim').catch(() => {});
@@ -17935,6 +18025,7 @@ function handleApi(req, res) {
             pendingAutomationAccountSwitch = null;
             switchSync.restartRequired = safeClientRunning() === true;
             switchSync.reason = 'reload-failed';
+            pendingSwitchUid = switchSync.restartRequired ? String(acct.uid) : '';
             log(`[switch] CDP 刷新失败: ${e.message}`);
           }
         }
@@ -18406,12 +18497,27 @@ if (codeBuddyNative) setInterval(() => { if (!accountSwitchInProgress) scheduleB
 // metadata-only repair and does not read any session payload files.
 setTimeout(() => { migrateAutoCopyTargetRevisionBaselines().catch(() => {}); }, 0);
 scheduleOfficialAlignmentAfterStartup();
-startupKeyReady.then(() => {
-  if (!(typeof sharedSessionPoolSupported === 'function' && sharedSessionPoolSupported()) || !(typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled())) return;
+// 启动对齐只处理会话及旧版本去重，不应伪造一次切号或移动自动化任务。
+// WorkBuddy 等首次 CDP 连接完成，CodeBuddy 原生登录不依赖 CDP。
+let sharedPoolStartupPending = true;
+if (PROFILE.kind !== 'workbuddy') startupKeyReady.then(alignSharedPoolOnStartup);
+async function alignSharedPoolOnStartup() {
+  if (!sharedPoolStartupPending || (PROFILE.kind === 'workbuddy' && !cdp.connected)) return;
+  sharedPoolStartupPending = false;
+  if (!sharedSessionPoolSupported() || !sharedSessionPoolEnabled()) return;
   const account = currentAccount() || {};
   const uid = String(account.uid || '').trim();
   if (!uid) return;
-  migrateSharedPoolOwnership(uid, 'shared-pool-startup')
+  if (PROFILE.kind === 'workbuddy') {
+    const outcome = await pollRendererAccount({
+      expectedUid: uid, read: readRendererAccountUid, isConnected: () => !!cdp.connected, sleep,
+    });
+    if (outcome !== 'confirmed') {
+      sharedPoolStartupPending = outcome === 'unavailable';
+      return;
+    }
+  }
+  return migrateSharedPoolOwnership(uid, 'shared-pool-startup')
     .then(async (result) => {
       if (result && (result.sessions || result.spaces || result.events)) {
         log(`[shared-pool] 启动时已把会话归属对齐到当前账号 ${uid.slice(0, 8)}`);
@@ -18421,7 +18527,7 @@ startupKeyReady.then(() => {
       if (typeof refreshWorkBuddySessionList === 'function') refreshWorkBuddySessionList(uid, 'shared-pool-startup').catch(() => {});
     })
     .catch((error) => log('[shared-pool] 启动归属对齐失败: ' + error.message));
-});
+}
 // All automatic check-in entry points are owned by the visible automation task.
 const tickAutomationSchedules = createScheduleTicker(DATA_DIR);
 let automationSchedulerReady = !startupPrefetchPromise;

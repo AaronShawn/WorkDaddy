@@ -192,6 +192,10 @@ function createOwnershipMigration(options = {}) {
     let outcome = 'timeout';
     try { outcome = await confirm(entry.uid); }
     catch (_) { outcome = 'unavailable'; }
+    if (outcome === 'obsolete') {
+      finish(entry);
+      return null;
+    }
     if (outcome === 'confirmed') return migrateNow(entry);
     if (outcome === 'unavailable') {
       return retryLater(entry, 'CDP 未连接，渲染进程账号不可确认', 'unavailable');

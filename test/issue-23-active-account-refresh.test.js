@@ -42,13 +42,13 @@ test('workbuddy switch backs up live auth state before switching', () => {
   const end = daemon.indexOf('function scheduleBackup(', start);
   const body = daemon.slice(start, end);
   // workbuddy 分支也必须先备份实时登录态（此前只有 codeBuddyNative 分支有）
-  assert.match(body, /fs\.existsSync\(AUTH_FILE\)\)[\s\S]{0,120}backupCurrent\(DATA_DIR, log\);/);
+  assert.match(body, /sourceUid\) \{\s*try \{ backupCurrent\(DATA_DIR, log\);/);
   const backupAt = body.indexOf('backupCurrent(DATA_DIR, log);');
   const switchAt = body.indexOf('switchTo(DATA_DIR, uid, log)');
   assert.ok(backupAt >= 0 && switchAt > backupAt, 'backup must precede switchTo in workbuddy branch');
 });
 
 test('version bumped and build id reflects the fix', () => {
-  assert.match(daemon, /const DAEMON_VERSION = '1\.15\.0';/);
-  assert.match(daemon, /release-1\.15\.0-credit-summary-redesign/);
+  assert.match(daemon, /const DAEMON_VERSION = '1\.15\.1';/);
+  assert.match(daemon, /release-1\.15\.1-workbuddy-auth-isolation-pool-guard/);
 });

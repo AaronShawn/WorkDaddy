@@ -23,7 +23,8 @@ function harness() {
   }
   const pane = el('div', 'pane');
   const ctx = vm.createContext({
-    window: {},
+    window: {}, document: { querySelector: () => null },
+    conversationUsage: { quotaGeneration: 0 }, renderUsageQuota() {}, updateHy4QuotaChip() {},
     state: { accounts: [], current: null, open: true, creditRunId: 0, creditRefreshGeneration: {}, activityRunId: 0, creditRemaining: 0 },
     alive: true, CAPS: { accounts: true }, WBS_PROFILE_IS_AI: false, accountsPane: pane, panel: el(), fab: el(), fabQuietMode: { wake() {} },
     api(route, options) { return new Promise((resolve, reject) => requests.push({ route, options, resolve, reject })); },
@@ -285,4 +286,17 @@ test('background expiry detection moves the existing card once the batch settles
   h.requests[2].resolve({ credits: 10, segments: [{ remaining: 10, expiresAt: 1 }] }); await tick();
   assert.deepEqual(h.order(), ['b', 'c', 'a']);
   assert.equal(h.cards()[2], before[0]);
+});
+
+test('switching accounts invalidates the quota cache and outstanding requests', () => {
+  const h = harness();
+  const accounts = [account('a', 100), account('b', 200)];
+  h.ctx.render({ current: { uid: 'a' }, accounts });
+  const usage = h.ctx.conversationUsage;
+  Object.assign(usage, { quota: { uid: 'a' }, quotaPending: true, quotaAt: 123 });
+  h.ctx.render({ current: { uid: 'b' }, accounts });
+  assert.equal(usage.quota, null);
+  assert.equal(usage.quotaPending, false);
+  assert.equal(usage.quotaGeneration, 1);
+  assert.equal(usage.quotaAt, 0);
 });

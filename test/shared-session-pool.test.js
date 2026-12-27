@@ -102,6 +102,8 @@ function gatewayHarness(t) {
     readSharedPoolBackupInfo: pool.readSharedPoolBackupInfo,
     assertSessionAccountIdentity: (uid) => String(uid),
     currentAccount: () => ({ uid: 'one' }),
+    cdp: { connected: true },
+    readRendererAccountUid: async () => ctx.currentAccount().uid,
     isValidSessionId: (id) => /^[A-Za-z0-9_-]{1,64}$/.test(String(id)),
     sqlPlaceholders: (ids) => ids.map(() => '?').join(','),
     yieldAutoCopyToRenderer: async () => {},
@@ -175,6 +177,13 @@ test('switching accounts moves every pooled session, workspace and event row to 
   await h.db.run("INSERT INTO sessions VALUES ('a','one'),('b','one');");
   await h.db.run("INSERT INTO spaces VALUES ('space','one');");
   await h.db.run("INSERT INTO session_model_switch_events VALUES ('event','a','one');");
+  h.ctx.cdp.connected = false;
+  await assert.rejects(h.ctx.migrateSharedPoolOwnership('two', 'test-switch'), /确认/);
+  h.ctx.cdp.connected = true;
+  h.ctx.currentAccount = () => ({ uid: 'two' });
+  h.ctx.readRendererAccountUid = async () => 'one';
+  await assert.rejects(h.ctx.migrateSharedPoolOwnership('two', 'test-switch'), /确认/);
+  h.ctx.readRendererAccountUid = async () => 'two';
   const result = await h.ctx.migrateSharedPoolOwnership('two', 'test-switch');
   assert.deepEqual({ sessions: result.sessions, spaces: result.spaces, events: result.events }, { sessions: 2, spaces: 1, events: 1 });
   assert.deepEqual(await h.db.all('SELECT DISTINCT user_id FROM sessions'), [{ user_id: 'two' }]);
@@ -192,7 +201,9 @@ test('pool mode rejects copy/auto-copy routes and skips auto-copy jobs in the sw
   }
   assert.match(daemonSource, /!\(typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled\(\)\) && shouldStartAutoCopyJob/);
   assert.match(daemonSource, /ownershipMigration\.enqueue\(uid\)/);
-  assert.match(daemonSource, /sharedPoolMigration = await migrateSharedPoolOwnership\(uid, 'shared-pool-switch'\)/);
+  const switching = daemonSource.slice(daemonSource.indexOf('async function switchAccountForProfile('), daemonSource.indexOf('function scheduleBackup('));
+  assert.match(switching, /ownershipMigration\.enqueue\(uid\)/);
+  assert.doesNotMatch(switching, /migrateSharedPoolOwnership\(|migrateAutomationOwnership\(/);
   assert.match(daemonSource, /sharedPool: poolOn\s*\n\s*\? \{ enabled: true, migrated: acct\.sharedPoolMigration \|\| null, error: acct\.sharedPoolMigrationError \|\| '' \}/);
 });
 
@@ -279,7 +290,7 @@ test('pool mode allows manual switch requests and automated account switching', 
   assert.ok(autoStart > 0 && autoEnd > autoStart);
   const automation = daemonSource.slice(autoStart, autoEnd);
   assert.doesNotMatch(automation, /不能切换账号/);
-  assert.match(automation, /const acct = await switchAccountForProfile\(uid\)/);
+  assert.match(automation, /const acct = await switchAccountForProfile\(uid, \{ restore: !!options\.restore \}\)/);
 
   const creditStart = daemonSource.indexOf("if (req.method === 'POST' && p === '/api/credit-rotation')");
   const creditEnd = daemonSource.indexOf('// ', daemonSource.indexOf('shouldSuggest: true', creditStart));
@@ -410,4 +421,25 @@ test('sharedPoolOwnershipSummary reports mismatch only when the current account 
   const healthy = await h.ctx.sharedPoolOwnershipSummary();
   assert.equal(healthy.currentCount, 1);
   assert.equal(healthy.mismatch, false);
+});
+
+test('a delayed startup waits for the renderer and never creates a pending switch', async () => {
+  const start = daemonSource.indexOf('async function alignSharedPoolOnStartup()');
+  const end = daemonSource.indexOf('// All automatic check-in', start);
+  const actions = [];
+  const ctx = {
+    PROFILE: { kind: 'workbuddy' }, cdp: { connected: false },
+    sharedSessionPoolSupported: () => true, sharedSessionPoolEnabled: () => true,
+    currentAccount: () => ({ uid: 'active' }), log() {},
+    pollRendererAccount: async () => 'confirmed', readRendererAccountUid: async () => 'active', sleep() {},
+    migrateSharedPoolOwnership: async uid => { actions.push(uid); },
+    healSharedPoolDuplicatesOnce: async () => { actions.push('dedupe'); },
+  };
+  vm.runInNewContext('let sharedPoolStartupPending = true;\n' + daemonSource.slice(start, end), ctx);
+  await ctx.alignSharedPoolOnStartup();
+  assert.deepEqual(actions, []);
+  ctx.cdp.connected = true;
+  await ctx.alignSharedPoolOnStartup();
+  await ctx.alignSharedPoolOnStartup();
+  assert.deepEqual(actions, ['active', 'dedupe']);
 });

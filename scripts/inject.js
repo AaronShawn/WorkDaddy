@@ -2987,6 +2987,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '，所选配置已保存到「备选模型」': '; selected configurations saved in Backup models',
     '无效的自动复制规则类型': 'Invalid auto-copy rule type', '缺少自动复制规则标识': 'Missing auto-copy rule id', '缺少源账号 uid': 'Missing source account uid',
     '缺少共享会话标识': 'Missing shared session id', '标记仍然存在': 'Marker still present',
+    '无法确认当前登录文件，请启动 WorkDaddy 或指定 CODEBUDDY_AUTH_FILE_PATH': 'Cannot identify the active login file. Start WorkDaddy or set CODEBUDDY_AUTH_FILE_PATH.',
+    '登录文件已变化，取消备份': 'The login file changed. Backup cancelled.',
+    'WorkBuddy 当前账号尚未确认，请稍后再切换': 'The active WorkBuddy account is not confirmed yet. Try switching again shortly.',
+    '备份当前登录账号失败，已中止切换': 'Could not back up the current account. Switch cancelled.',
+    '不能删除当前登录或尚未确认的账号': 'Cannot delete the active or unverified account.',
+    '尚未确认 WorkBuddy 当前账号，已暂停共享池操作': 'Shared pool operation paused until the active WorkBuddy account is confirmed.',
+    '当前账号已变化，请重新查询额度': 'The active account changed. Refresh the quota.',
+    '重启前写入目标账号失败，请重新打开客户端并确认账号': 'Could not save the account before restart. Reopen the client and check the account.',
     '未找到唯一的当前登录信息文件': 'No unique current login file found', '未找到有效的登录信息文件': 'No valid login file found',
     '备份文件认证数据无效，拒绝切换': 'Invalid auth data in the backup; switch rejected',
     '登录文件目标路径无效': 'Invalid login file target path',
@@ -4122,6 +4130,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       // 模型额度：与后端 /api/model-quota 同步，30 秒缓存。
       quota: null,
       quotaAt: 0,
+      quotaGeneration: 0,
       quotaPending: false,
       quotaRequestAt: 0,
       hy4QuotaChip: null,
@@ -4243,9 +4252,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (conversationUsage.quotaPending) return;
       if (!force && conversationUsage.quotaRequestAt && now - conversationUsage.quotaRequestAt < 8000) return;
       conversationUsage.quotaPending = true;
+      var generation = conversationUsage.quotaGeneration;
       conversationUsage.quotaRequestAt = now;
       api('/api/model-quota').then(function (result) {
-        if (!alive) return;
+        if (!alive || generation !== conversationUsage.quotaGeneration) return;
         conversationUsage.quota = result || null;
         conversationUsage.quotaAt = Date.now();
         conversationUsage.quotaPending = false;
@@ -4254,6 +4264,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var modalBody = document.querySelector('.wbs-model-quota-modal .wbs-model-quota-modal-body');
         if (modalBody) renderModelQuotaModalBody(modalBody, result);
       }).catch(function () {
+        if (generation !== conversationUsage.quotaGeneration) return;
         conversationUsage.quotaPending = false;
       });
     }
@@ -4267,7 +4278,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           var text = String(node.textContent || '').trim();
           if (!text) continue;
           var normalized = text.toLowerCase().replace(/[^a-z0-9]+/g, '');
-          if (normalized) return normalized.indexOf('hy4flash') !== -1;
+          if (normalized) return /hy4(?:1)?flash/.test(normalized);
         }
       }
       return false;
@@ -4396,7 +4407,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         return;
       }
       var selectedKey = String(selectedModelLabelText(toolbar) || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-      var isHy4Selected = selectedKey.indexOf('hy4flash') !== -1;
+      var isHy4Selected = /hy4(?:1)?flash/.test(selectedKey);
       var row = selectedModelQuotaRow(toolbar);
       var showChip = modelQuotaRowHasOfficialQuota(row) || isHy4Selected;
       if (showChip || isHy4Selected || selectedKey.indexOf('deepseek') !== -1) refreshUsageQuota(false);
@@ -4412,8 +4423,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var activeUsage = reason === 6000 && (!limitResetAt || limitResetAt > Date.now());
       var activeRate = reason === 6004 && (!limitResetAt || limitResetAt > Date.now());
       var rowKey = row ? (String(row.id || '') + ' ' + String(row.name || '')).toLowerCase().replace(/[^a-z0-9]+/g, '') : '';
-      var isHy4Row = !row || rowKey.indexOf('hy4flash') !== -1;
-      var rowName = row ? String(row.name || row.id || '').trim() : 'Hy4 Flash';
+      var isHy4Row = selectedKey.indexOf('hy41flash') === -1 && (!row || rowKey.indexOf('hy4flash') !== -1);
+      var rowName = row ? String(row.name || row.id || '').trim() : (isHy4Row ? 'Hy4 Flash' : 'HY4.1 Flash');
       var label;
       if (isHy4Row) {
         if (activeRate) label = wbsTranslateString('Hy4 Flash 频率限制', WBS_LANGUAGE);
@@ -4430,7 +4441,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var statusText = row ? wbsTranslateString(quotaStatusText(row) || '', WBS_LANGUAGE) : '';
       var nextTitle = row
         ? ((isHy4Row ? 'Hy4 flash' : rowName) + (statusText ? ' · ' + statusText : ''))
-        : 'Hy4 flash';
+        : rowName;
       if (chip.textContent !== label) chip.textContent = label;
       if (chip.className !== nextClass) chip.className = nextClass;
       if (chip.title !== nextTitle) chip.title = nextTitle;
@@ -4495,7 +4506,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var body = mask.querySelector('.wbs-model-quota-modal-body');
       function load() {
         if (body) body.innerHTML = '<div class="wbs-empty">正在读取模型额度…</div>';
+        var generation = conversationUsage.quotaGeneration;
         api('/api/model-quota').then(function (result) {
+          if (!alive || generation !== conversationUsage.quotaGeneration) return;
           conversationUsage.quota = result || null;
           conversationUsage.quotaAt = Date.now();
           if (body && body.isConnected) renderModelQuotaModalBody(body, result);
@@ -20902,6 +20915,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var currentChanged = previous.length > 0 && (state.current && state.current.uid) !== (data.current && data.current.uid);
       state.current = data.current;
       state.accounts = mergeAccountSnapshot(previous, data.accounts || []);
+      if (currentChanged || (conversationUsage.quota && conversationUsage.quota.uid !== (state.current && state.current.uid))) {
+        conversationUsage.quotaGeneration++;
+        conversationUsage.quota = null;
+        conversationUsage.quotaPending = false;
+        conversationUsage.quotaAt = conversationUsage.quotaRequestAt = 0;
+        renderUsageQuota();
+        updateHy4QuotaChip();
+        var quotaModal = document.querySelector('.wbs-model-quota-modal-body');
+        if (quotaModal) { renderModelQuotaModalBody(quotaModal, null); refreshUsageQuota(true); }
+      }
       state.accountOrder = data.accountOrder || state.accountOrder || { mode: 'expiry' };
       // 页面重载后还没有积分缓存，或刚切换账号：等本轮积分齐备后校正一次顺序。
       if (currentChanged || (!previous.length && state.accounts.some(function (account) { return !Array.isArray(account.creditSegments); }))) {

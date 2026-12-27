@@ -20,6 +20,7 @@ const crypto = require('crypto');
 const { getProfile, profileDataDir, sharedDataDir } = require('./profiles.js');
 
 const plat = require('./platform.js');
+const { workBuddyAuthName, workBuddyAuthMode } = require('./workbuddy-launch-env.js');
 
 const IS_WIN = plat.IS_WIN;
 const IS_MAC = plat.IS_MAC;
@@ -531,16 +532,85 @@ function isLegacyDataDir(dataDir) {
 //   macOS: ~/Library/Application Support/...   Windows: %LOCALAPPDATA%\...   Linux: ~/.local/share/...
 // 正常路径已由 profile 给出；此处的兜底仅在 profile 未提供 authFile 时使用。
 const ACTIVE_PROFILE = getProfile();
-const AUTH_FILE = process.env.WBSWITCH_AUTH_FILE !== undefined
+const DEFAULT_AUTH_FILE = process.env.WBSWITCH_AUTH_FILE !== undefined
   ? process.env.WBSWITCH_AUTH_FILE
   : (ACTIVE_PROFILE.authFile === null ? null : (ACTIVE_PROFILE.authFile || path.join(
       plat.extensionAuth,
       'workbuddy-desktop.info'
     )));
 
-const LOGOUT_MARKER = `${AUTH_FILE}.logged-out`;
 const EXPLICIT_AUTH_FILE = process.env.WBSWITCH_AUTH_FILE !== undefined;
 const DYNAMIC_AUTH_DISCOVERY = ACTIVE_PROFILE.kind !== 'codebuddy' && !EXPLICIT_AUTH_FILE && !!ACTIVE_PROFILE.authFile && !!ACTIVE_PROFILE.capabilities.accounts;
+
+// 5.14.1+ 的开发模式只属于启动的客户端，不能从 daemon 自身的 NODE_ENV 推断。
+// 旧客户端保留动态发现；新客户端的官方认证目录优先，扩展目录仅供迁移兼容。
+const OFFICIAL_AUTH = DYNAMIC_AUTH_DISCOVERY && !ACTIVE_PROFILE.customTarget;
+let AUTH_FILE = DEFAULT_AUTH_FILE;
+let clientAuthMode = null;
+function setWorkBuddyAuthMode(development) {
+  if (!OFFICIAL_AUTH) return;
+  clientAuthMode = development;
+  AUTH_FILE = path.join(path.dirname(DEFAULT_AUTH_FILE), workBuddyAuthName(ACTIVE_PROFILE, development));
+}
+function clientAuthFiles(development) {
+  if (!OFFICIAL_AUTH) return [];
+  const name = workBuddyAuthName(ACTIVE_PROFILE, development);
+  return [path.join(ACTIVE_PROFILE.dataRoot, 'auth', name), path.join(path.dirname(DEFAULT_AUTH_FILE), name)];
+}
+function activeAuthFileName() {
+  return path.basename(AUTH_FILE || '');
+}
+function isInactiveAuthName(name) {
+  return OFFICIAL_AUTH && String(name).toLowerCase() === workBuddyAuthName(ACTIVE_PROFILE, !clientAuthMode).toLowerCase();
+}
+function isInactiveAuthAccount(uid) {
+  return clientAuthFiles(!clientAuthMode).some(file => {
+    if (fs.existsSync(file + '.logged-out')) return false;
+    // 仅判断归属，无需解密另一启动方式的凭据。
+    try {
+      const account = firstAuthAccount(JSON.parse(fs.readFileSync(file, 'utf8')));
+      return !!account && accountIdentity(account) === uid;
+    } catch (_) { return false; }
+  });
+}
+if (OFFICIAL_AUTH) {
+  const cliFile = process.env.CODEBUDDY_AUTH_FILE_PATH;
+  const binary = IS_WIN ? require('./workbuddy-target.js').resolveOfficialWindowsBinary(ACTIVE_PROFILE.appPath, ACTIVE_PROFILE.id).binary : ACTIVE_PROFILE.appPath;
+  const mode = workBuddyAuthMode(ACTIVE_PROFILE, binary, Number(process.env.WBSWITCH_CDP_PORT));
+  setWorkBuddyAuthMode(samePath(cliFile, clientAuthFiles(true)[0]) ? true : mode);
+}
+
+function getWorkBuddyAuthMode() {
+  return clientAuthMode;
+}
+
+// 独立命令没有启动器传入的 CDP 端口。只读取本机同一 profile 的布尔值，
+// 不发送凭据，也不接受服务端指定的文件路径。退出时仍能确定下一次写入位置。
+async function prepareCliAuth() {
+  if (!OFFICIAL_AUTH) return;
+  const hasDevState = clientAuthFiles(true).some(file =>
+    ['', '.logged-out', '.migrated'].some(suffix => fs.existsSync(file + suffix)));
+  if (!IS_WIN && !hasDevState) return;
+  try {
+    const { parseUiPortState } = require('./ui-port.js');
+    const port = parseUiPortState(fs.readFileSync(path.join(defaultDataDir(), 'ui-port.json'), 'utf8'), ACTIVE_PROFILE.id);
+    if (port) {
+      const response = await fetch('http://127.0.0.1:' + port + '/api/status', {
+        redirect: 'error', signal: AbortSignal.timeout(2000),
+      });
+      const status = response.ok && await response.json();
+      if (status?.ok && status.profile?.id === ACTIVE_PROFILE.id && typeof status.client?.developmentAuth === 'boolean') {
+        return setWorkBuddyAuthMode(status.client.developmentAuth);
+      }
+    }
+  } catch (_) { /* 未启动 daemon 时只使用明确的启动环境 */ }
+  for (const mode of [true, false]) {
+    if (clientAuthFiles(mode).some(file => samePath(file, process.env.CODEBUDDY_AUTH_FILE_PATH))) {
+      return setWorkBuddyAuthMode(mode);
+    }
+  }
+  if (hasDevState && clientAuthMode !== true) throw new Error('无法确认当前登录文件，请启动 WorkDaddy 或指定 CODEBUDDY_AUTH_FILE_PATH');
+}
 
 // issue #4：陈旧的 WBSWITCH_AUTH_FILE 覆盖会让每次切换都写到客户端从不读取的
 // 旧路径，daemon 却记录成功。启动横幅必须显式暴露覆盖来源与路径分歧。
@@ -700,6 +770,10 @@ function listAuthRecords() {
     const record = parseAuthFile(AUTH_FILE, { strict: false });
     return record ? [record] : [];
   }
+  if (clientAuthMode !== null) {
+    const record = parseAuthFile(primaryAuthFile());
+    return record ? [record] : [];
+  }
   const dirs = [];
   const addDir = (dir) => {
     if (!dir) return;
@@ -718,7 +792,7 @@ function listAuthRecords() {
     let names;
     try { names = fs.readdirSync(dir); } catch (_) { continue; }
     for (const name of names) {
-      if (!safeAuthFileName(name)) continue;
+      if (!safeAuthFileName(name) || isInactiveAuthName(name)) continue;
       const file = path.join(dir, name);
       const resolved = path.resolve(file);
       if (seen.has(resolved)) continue;
@@ -733,6 +807,10 @@ function primaryAuthFile() {
   if (!AUTH_FILE) return null;
   const mirror = authMirrorPath(AUTH_FILE);
   if (mirror) {
+    if (clientAuthMode !== null) {
+      if (['', '.logged-out', '.migrated'].some(suffix => fs.existsSync(mirror + suffix))) return mirror;
+      return fs.existsSync(AUTH_FILE) || fs.existsSync(AUTH_FILE + '.logged-out') ? AUTH_FILE : mirror;
+    }
     try {
       if (fs.statSync(path.dirname(mirror)).isDirectory()) return mirror;
     } catch (_) {}
@@ -776,6 +854,13 @@ function currentAuthFile() {
 
 function resolveLogoutAuth() {
   if (!DYNAMIC_AUTH_DISCOVERY || !AUTH_FILE) return resolveCurrentAuth();
+  if (clientAuthMode !== null) {
+    const primary = primaryAuthFile();
+    if (fs.existsSync(primary) && !isPrimaryAuthLoggedOut() && !parseAuthFile(primary)) {
+      return { file: null, record: null, ambiguous: true };
+    }
+    return { file: authMirrorPath(AUTH_FILE), record: null, ambiguous: false };
+  }
   const primary = primaryAuthFile();
   if (primary && fs.existsSync(`${primary}.logged-out`)) {
     return { file: AUTH_FILE, record: null, ambiguous: false };
@@ -2219,10 +2304,10 @@ function backupPath(dataDir, uid) {
 
 /** WorkBuddy ignores auth files while this marker exists; retire it after a switch. */
 function retireLogoutMarker(log = () => {}, file = AUTH_FILE) {
-  const targets = file ? authStoragePaths(file) : [''];
+  const targets = authStoragePaths(file);
   let retiredAny = false;
   for (const target of targets) {
-    const marker = target ? `${target}.logged-out` : LOGOUT_MARKER;
+    const marker = `${target}.logged-out`;
     if (!marker || !fs.existsSync(marker)) continue;
     try {
       const retired = `${marker}.retired.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`;
@@ -2392,16 +2477,19 @@ function updateMeta(dataDir, info, { preserveBinding = false } = {}) {
 
 function backupAuthFile(dataDir, file, log = () => {}) {
   migrateAccountIdentities(dataDir);
-  const info = readAuthFile(file);
+  // 校验和落盘使用同一份原始字节，避免两次读取之间被客户端换成另一个账号。
+  const bytes = fs.readFileSync(file);
+  const info = authRecordFromJson(file, wdCompatDecryptAuthJson(JSON.parse(bytes.toString('utf8'))));
+  if (!info) throw new Error('登录文件已变化，取消备份');
   const dest = backupPath(dataDir, info.accountId);
   const tmp = dest + '.tmp';
   // [wd-compat] 密文信封原样落盘；需要查询/刷新时才在内存中解密。
   // 这样不会在 WorkDaddy 目录制造明文 token 副本，也能保留旧版明文 auth 文件。
-  fs.copyFileSync(file, tmp);
+  fs.writeFileSync(tmp, bytes, { mode: 0o600 });
   fs.chmodSync(tmp, 0o600);
   fs.renameSync(tmp, dest);
   fs.chmodSync(dest, 0o600);
-  updateMeta(dataDir, info, { preserveBinding: true });
+  updateMeta(dataDir, info, { preserveBinding: clientAuthMode === null });
   log(`[sync] 已备份账号 ${info.nickname || info.uid} (${info.uid}) -> ${dest}`);
   return info;
 }
@@ -2455,7 +2543,7 @@ function readLiveAuthSnapshot(dataDir, uid) {
     stored = JSON.parse(text);
     root = wdCompatDecryptAuthJson(JSON.parse(text));
   } catch (_) { return null; }
-  const record = authRecordFromJson(resolution.file, root, { strict: false });
+  const record = authRecordFromJson(resolution.file, root);
   if (!record || String(record.accountId || record.uid) !== wanted) return null;
   return { file: resolution.file, text, stored, root };
 }
@@ -2468,6 +2556,7 @@ function writeLiveAuthSnapshot(dataDir, uid, snapshot, root) {
   if (!snapshot || !snapshot.file || !wanted || !root || typeof root !== 'object') {
     return { written: false, error: 'no-live-auth' };
   }
+  if (!samePath(snapshot.file, currentAuthFile())) return { written: false, changed: true };
   let currentText;
   try { currentText = fs.readFileSync(snapshot.file, 'utf8'); }
   catch (_) { return { written: false, error: 'live-auth-read-failed' }; }
@@ -2499,7 +2588,10 @@ function writeLiveAuthSnapshot(dataDir, uid, snapshot, root) {
         fs.utimesSync(candidate, now, new Date(now.getTime() + 1000));
       } catch (_) {}
       written += 1;
-    } catch (e) { error = (e && e.code) || 'write-failed'; }
+    } catch (e) {
+      error = (e && e.code) || 'write-failed';
+      if (samePath(candidate, snapshot.file)) return { written: false, error };
+    }
   }
   return written ? { written: true, files: written } : { written: false, error };
 }
@@ -2510,6 +2602,10 @@ function resolveAuthTarget(dataDir, uid, authJson) {
   const record = meta.accounts[String(uid)] || {};
   const backup = authRecordFromJson(null, authJson);
   if (!backup) throw new Error('备份文件认证数据无效，拒绝切换');
+  // Write the client-owned file first. A failed write must not look like a
+  // successful switch just because the legacy extension copy was writable.
+  if (clientAuthMode !== null) return authMirrorPath(AUTH_FILE);
+  if (isInactiveAuthName(record.authFileName)) return AUTH_FILE;
   const sameChannel = (candidate) => {
     const expected = new Set([backup.authIssuer, backup.authDomain].filter(Boolean));
     return [candidate && candidate.authIssuer, candidate && candidate.authDomain]
@@ -2742,7 +2838,7 @@ function deleteAuthFilesForUid(uid, log = () => {}) {
     let names;
     try { names = fs.readdirSync(dir); } catch (_) { continue; }
     for (const name of names) {
-      if (!safeAuthFileName(name)) continue;
+      if (!safeAuthFileName(name) || isInactiveAuthName(name)) continue;
       const file = path.join(dir, name);
       const record = parseAuthFile(file);
       if (record && record.accountId === uid && fs.existsSync(file)) {
@@ -2913,7 +3009,14 @@ module.exports = {
   readModelsFile,
   writeModelsFile,
   writeModelBackup,
-  AUTH_FILE,
+  get AUTH_FILE() { return AUTH_FILE; },
+  setWorkBuddyAuthMode,
+  getWorkBuddyAuthMode,
+  prepareCliAuth,
+  clientAuthFiles,
+  activeAuthFileName,
+  isInactiveAuthName,
+  isInactiveAuthAccount,
   authDir,
   authFileOverrideNotice,
   safeAuthFileName,

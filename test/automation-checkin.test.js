@@ -172,7 +172,7 @@ function activateHarness(options = {}) {
   const ctx = {
     Promise, Date, setTimeout,
     fs: { existsSync: () => exists, readFileSync: () => '{}' },
-    accountBackupFile: uid => `/fake/${uid}.json`,
+    accountBackupFile: uid => `/fake/${uid}.json`, readAccountForRequest: () => ({}),
     wdCompatDecryptAuthJson: value => value,
     wdCompatAuthToken: () => token,
     PROFILE: { apiHost: 'https://api.test' },

@@ -351,7 +351,7 @@ test('WorkDaddy-triggered reload injects on the new main execution context befor
   assert.match(events, /suppressPageLoadInjectionForNavigation === mainFrameNavigationSerial/);
 
   const switchStart = script.indexOf("if (req.method === 'POST' && p === '/api/switch')");
-  const switchRoute = script.slice(switchStart, switchStart + 9000);
+  const switchRoute = script.slice(switchStart, script.indexOf("return json(res, 404, { ok: false, error: 'not found' });", switchStart));
   const switchWrite = switchRoute.indexOf('await switchAccountForProfile(uid)');
   assert.notEqual(switchWrite, -1);
   assert.doesNotMatch(switchRoute.slice(0, switchWrite), /buildAutoCopyPlan\(/, 'session planning must not delay auth replacement and renderer reload');

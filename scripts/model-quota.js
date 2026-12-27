@@ -609,7 +609,9 @@ function createModelQuotaService(deps) {
   }
 
   async function resolveModelQuotaForCurrentAccount() {
-    const uid = String((typeof deps.currentUid === 'function' ? deps.currentUid() : deps.currentUid) || '').trim();
+    const currentUid = () => String((typeof deps.currentUid === 'function' ? deps.currentUid() : deps.currentUid) || '').trim();
+    const uid = currentUid();
+    const changed = () => ({ uid: '', models: [], account: null, error: '当前账号已变化，请重新查询额度' });
     if (!uid) return { uid: '', models: [], account: null, error: '没有可用账号' };
     let token = '';
     try {
@@ -617,6 +619,7 @@ function createModelQuotaService(deps) {
     } catch (error) {
       return { uid, models: [], account: null, error: (error && error.message) || '账号凭据不可读' };
     }
+    if (currentUid() !== uid) return changed();
     if (!token) return { uid, models: [], account: null, error: '账号凭据不可用' };
     const stamp = now();
     // 先同步当前账号最近账单：官方积分会晚到修订，本地账单不刷新会把已用积分算小。
@@ -887,11 +890,13 @@ function createModelQuotaService(deps) {
       }
       return a.name.localeCompare(b.name);
     });
+    if (currentUid() !== uid) return changed();
     const cachedCredit = (typeof deps.getCachedAccount === 'function' ? deps.getCachedAccount(uid) : null) || {};
     const account = (typeof deps.currentAccount === 'function' ? deps.currentAccount() : null) || { uid };
     const daily = typeof deps.listDailyUsage === 'function'
       ? await deps.listDailyUsage([account], day).then((all) => (all && all[uid]) || null).catch(() => null)
       : null;
+    if (currentUid() !== uid) return changed();
     return {
       uid,
       models,

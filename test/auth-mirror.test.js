@@ -72,8 +72,8 @@ function auth(uid, lastRefreshTime = 1) {
   };
 }
 
-function run(root, dataDir, code) {
-  const script = `const lib=require(${JSON.stringify(path.join(__dirname, '..', 'scripts', 'lib.js'))}); ${code}`;
+function run(root, dataDir, code, development = false) {
+  const script = `const lib=require(${JSON.stringify(path.join(__dirname, '..', 'scripts', 'lib.js'))}); ${development ? 'lib.setWorkBuddyAuthMode(true);' : ''} ${code}`;
   const env = {
     ...process.env,
     HOME: root,
@@ -93,6 +93,8 @@ function run(root, dataDir, code) {
   delete env.CODEBUDDY_CONFIG_DIR;
   delete env.WORKBUDDY_DATA_FOLDER_NAME;
   delete env.WBSWITCH_AUTH_FILE;
+  delete env.WBSWITCH_CDP_PORT;
+  delete env.CODEBUDDY_AUTH_FILE_PATH;
   const result = spawnSync(process.execPath, ['-e', script], {
     encoding: 'utf8',
     env,
@@ -174,4 +176,128 @@ test('logout marker helpers cover the mirror copy', () => {
   } finally {
     fs.rmSync(f.root, { recursive: true, force: true });
   }
+});
+
+test('WorkBuddy 5.14.1 uses only the launched auth id across login, refresh, switch and logout', t => {
+  const f = fixture();
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  const normal = path.join(f.mirrorDir, 'workbuddy-desktop.info');
+  const dev = path.join(f.mirrorDir, 'workbuddy-desktop-dev.info');
+  const backup = path.join(f.dataDir, 'accounts', 'active.info');
+  const put = (file, uid, time) => fs.writeFileSync(file, JSON.stringify(auth(uid, time)));
+  const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const execute = (code, development = true) => run(f.root, f.dataDir, code, development);
+  const who = 'process.stdout.write(JSON.stringify(lib.resolveCurrentAuth().record?.uid || null))';
+  const sync = 'lib.backupCurrent(process.env.WBSWITCH_DATA_DIR)';
+  fs.mkdirSync(path.dirname(backup));
+  put(backup, 'active', 1);
+  put(dev, 'active', 7);
+  put(normal, 'other', 9);
+  put(path.join(f.authDir, 'workbuddy-desktop.info'), 'legacy', 10);
+  assert.equal(execute(who), 'active');
+  assert.equal(execute(who, false), 'other');
+  fs.writeFileSync(normal + '.logged-out', 'normal');
+  assert.equal(execute(who), 'active');
+  execute(sync);
+  assert.equal(read(backup).auth.lastRefreshTime, 7);
+  assert.equal(fs.existsSync(path.join(f.dataDir, 'accounts', 'other.info')), false);
+  assert.equal(execute('process.stdout.write(JSON.stringify(lib.resolveLogoutAuth().file))'), dev);
+  assert.match(execute("try { lib.deleteAccount(process.env.WBSWITCH_DATA_DIR, 'active') } catch(e) { console.log(JSON.stringify(e.message)) }"), /不能删除当前/);
+  execute("const s=lib.readLiveAuthSnapshot('', 'active'); s.root.auth.lastRefreshTime=8; lib.writeLiveAuthSnapshot('', 'active', s, s.root)");
+  assert.equal(read(dev).auth.lastRefreshTime, 8);
+  fs.writeFileSync(dev + '.logged-out', 'dev');
+  assert.equal(execute(who), null);
+  fs.unlinkSync(dev);
+  put(path.join(f.dataDir, 'accounts', 'target.info'), 'target', 8);
+  fs.writeFileSync(path.join(f.dataDir, 'meta.json'), JSON.stringify({ accounts: { target: { uid: 'target', authFileName: path.basename(normal) } } }));
+  execute("lib.switchTo(process.env.WBSWITCH_DATA_DIR, 'target')");
+  assert.equal(execute(who), 'target');
+  assert.equal(read(path.join(f.dataDir, 'meta.json')).accounts.target.authFileName, path.basename(dev));
+  assert.equal(fs.existsSync(dev + '.logged-out'), false);
+  assert.equal(fs.readFileSync(normal + '.logged-out', 'utf8'), 'normal');
+  assert.equal(read(normal).account.uid, 'other');
+  execute("lib.deleteAccount(process.env.WBSWITCH_DATA_DIR, 'other')");
+  assert.equal(read(normal).account.uid, 'other');
+});
+
+test('a missing, invalid or logged-out client slot never falls through to its sibling', t => {
+  const f = fixture();
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  const dev = path.join(f.mirrorDir, 'workbuddy-desktop-dev.info');
+  const normal = path.join(f.mirrorDir, 'workbuddy-desktop.info');
+  const who = 'console.log(JSON.stringify(lib.resolveCurrentAuth().record?.uid || null))';
+  fs.writeFileSync(dev, JSON.stringify(auth('dev-only')));
+  assert.equal(run(f.root, f.dataDir, who), null);
+  fs.writeFileSync(normal, JSON.stringify(auth('prod-only')));
+  fs.writeFileSync(dev, '{');
+  assert.equal(run(f.root, f.dataDir, who, true), null);
+  fs.unlinkSync(dev);
+  assert.equal(run(f.root, f.dataDir, who, true), null);
+  fs.writeFileSync(dev, JSON.stringify(auth('dev-only')));
+  const changed = run(f.root, f.dataDir, "const s=lib.readLiveAuthSnapshot('', 'dev-only'); lib.setWorkBuddyAuthMode(false); console.log(JSON.stringify(lib.writeLiveAuthSnapshot('', 'dev-only', s, s.root).changed))", true);
+  assert.equal(changed, true);
+});
+
+test('migration markers prevent resurrecting an old extension login and a switch creates the official directory', t => {
+  const f = fixture();
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  const name = 'workbuddy-desktop-dev.info';
+  const dev = path.join(f.mirrorDir, name);
+  const old = path.join(f.authDir, name);
+  fs.writeFileSync(old, JSON.stringify(auth('archived')));
+  fs.writeFileSync(dev + '.migrated', 'done');
+  assert.equal(run(f.root, f.dataDir, 'console.log(JSON.stringify(lib.currentAuthFile()))', true), null);
+  fs.rmSync(f.mirrorDir, { recursive: true });
+  fs.mkdirSync(path.join(f.dataDir, 'accounts'));
+  fs.writeFileSync(path.join(f.dataDir, 'accounts', 'next.info'), JSON.stringify(auth('next')));
+  run(f.root, f.dataDir, "lib.switchTo(process.env.WBSWITCH_DATA_DIR, 'next')", true);
+  assert.equal(JSON.parse(fs.readFileSync(dev)).account.uid, 'next');
+  assert.equal(fs.readFileSync(dev, 'utf8'), fs.readFileSync(old, 'utf8'));
+});
+
+test('the daemon and launcher agree on the client authentication id for managed and direct starts', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../scripts/daemon.js'), 'utf8');
+  const launch = require('../scripts/workbuddy-launch-env.js');
+  const { PROFILES } = require('../scripts/profiles.js');
+  const start = source.indexOf('function selectWorkBuddyAuthMode(');
+  const end = source.indexOf('const UI_PORT_FILE', start);
+  for (const [id, exe] of [['workbuddy-cn', 'WorkBuddy'], ['workbuddy-ai', 'WorkBuddyAI']]) {
+    const profile = PROFILES[id];
+    const binary = 'C:/Apps/versions/5.14.1/' + exe + '-app.exe';
+    let mode;
+    const context = {
+      PROFILE: profile, IS_WIN: true, CDP_PORT_HINT: 9222,
+      resolveOfficialWindowsBinary: () => ({ binary }),
+      workBuddyAuthMode: (...args) => launch.workBuddyAuthMode(...args, 'win32'),
+      setWorkBuddyAuthMode: value => { mode = value; },
+    };
+    require('node:vm').runInNewContext(source.slice(start, end), context);
+    assert.equal(mode, true);
+    context.selectWorkBuddyAuthMode(null, binary);
+    assert.equal(mode, false);
+    context.selectWorkBuddyAuthMode(9222, binary.replace('5.14.1', '5.14.0'));
+    assert.equal(mode, null);
+  }
+});
+
+test('standalone account commands follow the same profile, even when the active login file is missing', t => {
+  const f = fixture();
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(f.mirrorDir, 'workbuddy-desktop.info'), JSON.stringify(auth('direct')));
+  const dev = path.join(f.mirrorDir, 'workbuddy-desktop-dev.info');
+  fs.writeFileSync(dev, JSON.stringify(auth('managed')));
+  fs.writeFileSync(path.join(f.dataDir, 'ui-port.json'), JSON.stringify({ profileId: 'workbuddy-cn', port: 47832 }));
+  const check = (developmentAuth, id = 'workbuddy-cn') => run(f.root, f.dataDir, [
+    'global.fetch = async (url, opts) => {',
+    '  if (url !== "http://127.0.0.1:47832/api/status" || opts.headers || opts.redirect !== "error") throw Error();',
+    '  return { ok: true, json: async () => (' + JSON.stringify({ok: true, profile: { id }, client: { developmentAuth }}) + ') };',
+    '};',
+    'lib.prepareCliAuth().then(() => console.log(JSON.stringify(lib.resolveCurrentAuth().record?.uid || null)), () => console.log(JSON.stringify("refused")));',
+  ].join('\n'));
+  assert.equal(check(true), 'managed');
+  assert.equal(check(false), 'direct');
+  assert.equal(check(true, 'workbuddy-ai'), 'refused');
+  fs.unlinkSync(dev);
+  fs.writeFileSync(dev + '.logged-out', 'logout');
+  assert.equal(check(true), null);
 });

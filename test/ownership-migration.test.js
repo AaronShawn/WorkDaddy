@@ -315,3 +315,19 @@ test('re-enqueue wakes a pending migration that is waiting on a backoff timer', 
   assert.equal(queue.pendingCount(), 0);
   await Promise.all([firstDone, wakeDone]);
 });
+
+test('obsolete switch attempts clear the pending state without migrating or retrying', async () => {
+  const timers = createTimers();
+  const updates = [];
+  let migrated = false;
+  const queue = createOwnershipMigration({
+    ...timers, onChange: state => updates.push(state),
+    confirm: async () => 'obsolete',
+    migrate: async () => { migrated = true; },
+  });
+  await queue.enqueue('stale');
+  assert.equal(migrated, false);
+  assert.equal(queue.pendingCount(), 0);
+  assert.equal(timers.count(), 0);
+  assert.equal(updates.at(-1), null);
+});

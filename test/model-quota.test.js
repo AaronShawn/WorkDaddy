@@ -382,3 +382,47 @@ test('quota catalogue falls back to the alternate endpoint after a 404', async (
     ['/v2/enterprises/personal/models', '/console/enterprises/personal/models']);
   assert.equal(result.models.find((item) => item.id === 'hy4flash-free').remainPercent, 90);
 });
+
+test('HY4.1 Flash uses the current live session and drops results after an account change', async t => {
+  const dir = tempDir(t);
+  const store = createCreditUsageStore({ dbPath: path.join(dir, 'credit-usage.db'), profileId: 'workbuddy-cn' });
+  const source = fs.readFileSync(path.join(__dirname, '../scripts/daemon.js'), 'utf8');
+  const ctx = {
+    PROFILE: { kind: 'workbuddy' }, DATA_DIR: dir,
+    cdp: { connected: true }, readRendererAccountUid: async () => 'active',
+    readLiveAuthSnapshot: (_, uid) => uid === 'active' ? { root: { auth: { accessToken: 'live' } } } : null,
+    wdCompatAuthToken: auth => auth.accessToken,
+    accountBackupFile: () => { throw new Error('stale backup must not be read'); },
+  };
+  require('node:vm').runInNewContext(source.slice(source.indexOf('async function readAccountTokenForQuota('),
+    source.indexOf('async function quotaTokenScanBase(')), ctx);
+  const originalFetch = global.fetch;
+  t.after(() => { global.fetch = originalFetch; });
+  const credentials = [];
+  let uid = 'active';
+  global.fetch = async (url, options) => {
+    credentials.push(options.headers.authorization);
+    const models = url.endsWith('/progress') ? [{ model: 'hy4.1-flash-free', percent: 21 }]
+      : [{ id: 'hy4.1-flash-free', name: 'HY4.1 Flash', credits: 'x0.00' }];
+    return { ok: true, json: async () => ({ code: 0, data: { models } }) };
+  };
+  const service = quota.createModelQuotaService({
+    PROFILE: { apiHost: 'https://fixture.invalid' }, CREDIT_USAGE_STORE: store,
+    currentUid: () => uid, readAccountToken: ctx.readAccountTokenForQuota,
+    todayStr: () => localDay(Date.now()), log() {},
+  });
+  const result = await service.resolve();
+  assert.deepEqual(credentials, ['Bearer live', 'Bearer live']);
+  assert.equal(result.models[0].remainPercent, 79);
+  ctx.cdp.connected = false;
+  assert.equal(await ctx.readAccountTokenForQuota('active'), '');
+  ctx.cdp.connected = true;
+  ctx.readRendererAccountUid = async () => 'other';
+  assert.equal(await ctx.readAccountTokenForQuota('active'), '');
+  ctx.readRendererAccountUid = async () => 'active';
+  const pending = service.resolve();
+  uid = 'other';
+  assert.deepEqual((await pending).models, []);
+  assert.deepEqual((await service.resolve()).models, []);
+  assert.equal(credentials.length, 2);
+});

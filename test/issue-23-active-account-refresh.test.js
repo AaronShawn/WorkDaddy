@@ -49,6 +49,6 @@ test('workbuddy switch backs up live auth state before switching', () => {
 });
 
 test('version bumped and build id reflects the fix', () => {
-  assert.match(daemon, /const DAEMON_VERSION = '1\.15\.1';/);
-  assert.match(daemon, /release-1\.15\.1-workbuddy-auth-isolation-pool-guard/);
+  assert.match(daemon, /const DAEMON_VERSION = '1\.15\.2';/);
+  assert.match(daemon, /release-1\.15\.2-macos-cn-discovery-fix/);
 });

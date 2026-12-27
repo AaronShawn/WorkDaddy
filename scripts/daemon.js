@@ -721,9 +721,12 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         按紧迫度分档配色并增加到期概览/图例与「按天/按账号」双视图；
 //         仅面板脚本与测试变化，无需递增客户端侧逻辑。
 // 1.15.1：按 WorkBuddy 启动模式隔离认证文件，校验额度和共享池归属。
+// 1.15.2：修复 issue #39 macOS 国内版提示「未找到应用，启动失败」——打包脚本始终用最新
+//         客户端过滤规则整体替换壳内发现函数（排除 WorkBuddy Code*），并清理旧壳里累积的
+//         重复启动器行；仅 macOS 打包与启动器变化，无 daemon 侧逻辑变化。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.15.1';
-const DAEMON_BUILD_ID = 'release-1.15.1-workbuddy-auth-isolation-pool-guard';
+const DAEMON_VERSION = '1.15.2';
+const DAEMON_BUILD_ID = 'release-1.15.2-macos-cn-discovery-fix';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.

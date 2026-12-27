@@ -23742,9 +23742,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 // 「超出频率限制」提示条（.rate-limit-info-banner，含关闭按钮 .credits-insufficient-bar-btn-close）
 // 随会话错误状态一起带过来，且可能在 reload 数十秒后才由会话懒加载渲染。
 // 增强页「切号自动关闭限频提示」开关（默认开启）控制这段自动叉掉逻辑；关闭时不干预。
+// 只在切号标记有效期内启动：普通注入/刷新不自动点 ×，保留本账号「使用积分继续」入口。
 (function () {
   var STORE_KEY = 'wbs-rate-limit-dismiss-until';
-  var BOOT_WINDOW_MS = 12000;
   var SWITCH_WINDOW_MS = 180000;
   var state = window.__wbsRateLimitAutoDismiss;
   if (!state) state = { bootedAt: 0, timer: null, observer: null, closed: 0 };
@@ -23754,12 +23754,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   if (state.observer) { state.observer.disconnect(); state.observer = null; }
   var enabled = true;
   try { enabled = window.localStorage.getItem('wbs-rate-limit-auto-dismiss') !== '0'; } catch (_) {}
-  if (!enabled) return;
-  var until = state.bootedAt + BOOT_WINDOW_MS;
-  try {
-    var marked = Number(window.sessionStorage.getItem(STORE_KEY)) || 0;
-    if (marked > Date.now()) until = Math.max(until, Math.min(marked, Date.now() + SWITCH_WINDOW_MS));
-  } catch (_) {}
+  var marked = 0;
+  try { marked = Number(window.sessionStorage.getItem(STORE_KEY)) || 0; } catch (_) {}
   function clearDismissMarks() {
     try { window.sessionStorage.removeItem(STORE_KEY); } catch (_) {}
   }
@@ -23768,10 +23764,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     if (state.observer) { state.observer.disconnect(); state.observer = null; }
     clearDismissMarks();
   }
-  if (Date.now() > until) {
-    clearDismissMarks();
+  if (!enabled || marked <= Date.now()) {
+    if (marked) clearDismissMarks();
     return;
   }
+  var until = Math.min(marked, Date.now() + SWITCH_WINDOW_MS);
   function isVisibleCloseButton(button) {
     if (!button) return false;
     var rect = button.getBoundingClientRect();

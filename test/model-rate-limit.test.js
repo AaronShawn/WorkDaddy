@@ -351,6 +351,9 @@ test('inherited rate-limit banner auto-dismiss has an enhance-page toggle', () =
   assert.match(source, /\.rate-limit-info-banner \.credits-insufficient-bar-btn-close/);
   assert.match(source, /window\.__wbsRateLimitAutoDismiss/);
   assert.match(source, /SWITCH_WINDOW_MS = 180000/);
+  assert.match(source, /if \(!enabled \|\| marked <= Date\.now\(\)\)/);
+  assert.match(source, /var until = Math\.min\(marked, Date\.now\(\) \+ SWITCH_WINDOW_MS\)/);
+  assert.doesNotMatch(source, /BOOT_WINDOW_MS/);
   assert.match(source, /new MutationObserver\(closeInheritedRateLimitBanner\)/);
   assert.match(source, /id="wbs-rate-limit-auto-dismiss"/);
   assert.match(source, /readRateLimitAutoDismiss\(\)/);

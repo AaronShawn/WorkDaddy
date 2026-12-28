@@ -3025,7 +3025,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '开启后 WorkBuddy 需要你决策时会用弹窗提问（写入全局自定义指令，所有会话生效）': 'When enabled, WorkBuddy asks with a dialog when your decision is needed (written to the global custom prompt; affects all sessions)',
     '当前没有进行中的会话，无法开启「所有会话结束允许休眠」': 'No active sessions; cannot enable “Allow sleep when all sessions end”',
     '进行中的会话': 'active session(s)', '预计剩余': 'Estimated remaining', ' 秒': ' seconds', ' 分': ' minutes',
-    '预计解封：': 'Reset estimate: ', '预计解封：时间未知': 'Reset estimate: unknown', '预计解封': 'Reset estimate', '预计恢复：': 'Recovery estimate: ', '预计恢复：时间未知': 'Recovery estimate: unknown', '预计恢复': 'Recovery estimate', '时间未知': 'Time unknown', '模型限流': 'Model rate limited', '模型限流·': 'Model rate limited ·', '模型限制': 'Model limit', '模型限制·': 'Model limit ·', '模型频率限制': 'Model rate limit', '频率限制': 'Frequency limit', '频率限制 · ': 'Frequency limit · ', '用量限制': 'Usage limit', '账号状态': 'Account status', '当前没有有效的模型限制记录': 'No active model limit records',
+    '预计解封：': 'Reset estimate: ', '预计解封：时间未知': 'Reset estimate: unknown', '预计解封': 'Reset estimate', '预计恢复：': 'Recovery estimate: ', '预计恢复：时间未知': 'Recovery estimate: unknown', '预计恢复': 'Recovery estimate', '时间未知': 'Time unknown', '模型限流': 'Model rate limited', '模型限流·': 'Model rate limited ·', '模型限制': 'Model limit', '模型限制·': 'Model limit ·', '模型频率限制': 'Model rate limit', '频率限制': 'Frequency limit', '频率限制 · ': 'Frequency limit · ', '用量限制': 'Usage limit', '账号状态': 'Account status', '当前没有有效的模型限制记录': 'No active model limit records', '免费额度': 'Free quota', '免费模型剩余额度': 'Free model quota remaining', '官方实时额度': 'Official live quota', '暂无免费额度数据': 'No free quota data', '重置': 'Resets',
     '当前模型已触发频率限制，已停止自动发送': 'This model is rate limited; automatic sending stopped', '当前模型用量已达限制，已停止自动发送': 'This model has reached its usage limit; automatic sending stopped', '当前账号积分已耗尽': 'This account has no credits left', '模型：': 'Model: ',
     '无法打开安装程序': 'Could not open the installer',
     '安装程序已打开，请按提示退出 WorkBuddy 并完成安装。': 'The installer is open. Please quit WorkBuddy as prompted and finish installing.',
@@ -9939,7 +9939,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       function findBadge(target) {
         var node = target;
         while (node && node !== accountsPane) {
-          if (node.nodeType === 1 && node.classList && node.classList.contains('wbs-model-rate-limit')) return node;
+          if (node.nodeType === 1 && node.classList && (node.classList.contains('wbs-model-rate-limit') || node.classList.contains('wbs-free-quota'))) return node;
           node = node.parentNode;
         }
         return null;
@@ -9973,7 +9973,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         badge.setAttribute('aria-expanded', 'true');
         var uid = badge.getAttribute('data-uid');
         var account = state.accounts.filter(function (item) { return String(item.uid) === String(uid); })[0];
-        popup = showStatusPopover(badge, modelRateLimitPopoverHtml(account), 'rate-limit', 'side');
+        var isFreeQuota = badge.classList && badge.classList.contains('wbs-free-quota');
+        popup = showStatusPopover(badge, isFreeQuota ? freeQuotaPopoverHtml(account) : modelRateLimitPopoverHtml(account), isFreeQuota ? 'free-quota' : 'rate-limit', 'side');
       }
       var summaryButton = accountsPane.querySelector('[data-act="model-rate-limit-summary"]');
       function showSummary(shouldPin) {
@@ -19891,6 +19892,41 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         (groups.join('') || '<div class="wbs-daily-popover-empty">' + wbsTranslateString('当前没有有效的模型限制记录', WBS_LANGUAGE) + '</div>');
     }
 
+    // 1.15.3: 所有本机账号的免费模型剩余额度（含未登录账号，官方 progress 按账号 token 返回）
+    function freeQuotaModelsForAccount(account) {
+      var byUid = state.freeQuotaByUid || {};
+      var uid = account && account.uid ? String(account.uid) : '';
+      var row = byUid[uid];
+      return row && Array.isArray(row.models) ? row.models : [];
+    }
+
+    function freeQuotaBadgeHtml(a) {
+      var models = freeQuotaModelsForAccount(a).filter(function (m) {
+        return m && m.model && typeof m.remainPercent === 'number' && isFinite(m.remainPercent);
+      });
+      if (!models.length) return '';
+      var lowest = Math.min.apply(null, models.map(function (m) { return m.remainPercent; }));
+      var label = wbsTranslateString('免费额度', WBS_LANGUAGE) + ' ' + Math.max(0, Math.min(100, Math.round(lowest))) + '%';
+      var tip = models.map(function (m) { return m.model + ' ' + Math.round(m.remainPercent) + '%'; }).join('\n');
+      var uid = escAttr(a && a.uid || '');
+      return '<span class="wbs-model-rate-limit-slot wbs-free-quota-slot"><button type="button" class="wbs-model-rate-limit wbs-free-quota wbs-ck wbs-checkin-tag ok" data-uid="' + uid + '" aria-label="' + escAttr(tip) + '" aria-controls="wbs-status-popover" aria-expanded="false">' + esc(label) + '</button></span>';
+    }
+
+    function freeQuotaPopoverHtml(account) {
+      var models = freeQuotaModelsForAccount(account);
+      var rows = models.map(function (m) {
+        var reset = m.resetAt ? Number(m.resetAt) : 0;
+        var hasReset = !!reset && isFinite(reset);
+        var resetText = hasReset ? fmtDateTimeSeconds(reset) : '';
+        var remaining = hasReset ? '（' + wbsTranslateString(fmtCreditExpiry(reset), WBS_LANGUAGE) + '）' : '';
+        return '<div class="wbs-daily-detail wbs-model-rate-limit-detail"><b class="wbs-model-rate-limit-model">' + esc(m.model) + '</b>' +
+          '<span class="wbs-model-rate-limit-kind">' + esc(Math.round(m.remainPercent) + '%') + '</span>' +
+          '<span class="wbs-model-rate-limit-reset-label">' + wbsTranslateString('重置', WBS_LANGUAGE) + '</span><b class="wbs-model-rate-limit-reset">' + esc(hasReset ? resetText + remaining : wbsTranslateString('时间未知', WBS_LANGUAGE)) + '</b></div>';
+      }).join('');
+      return '<div class="wbs-daily-popover-head"><strong>' + wbsTranslateString('免费模型剩余额度', WBS_LANGUAGE) + '</strong><span>' + wbsTranslateString('官方实时额度', WBS_LANGUAGE) + '</span></div>' +
+        (rows || '<div class="wbs-daily-popover-empty">' + wbsTranslateString('暂无免费额度数据', WBS_LANGUAGE) + '</div>');
+    }
+
     function creditBlockHtml(credits, segments, account) {
       // 登录身份过期：展示可诊断文案（token 被服务端拒绝时不伪造积分，也不整格隐藏）
       if (isIdentityExpired(account) || (account && account.creditExpired)) {
@@ -20964,6 +21000,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var badge = editionBadge ? '<span class="wbs-badge">' + esc(editionBadge) + '</span>' : '';
         var checkinBadge = checkinBadgeHtml(a);
         var modelRateLimitBadge = typeof modelRateLimitBadgeHtml === 'function' ? modelRateLimitBadgeHtml(a) : '';
+        var freeQuotaBadge = typeof freeQuotaBadgeHtml === 'function' ? freeQuotaBadgeHtml(a) : '';
         var invalidAuthBadge = a.authValid === false ? '<span class="wbs-badge wbs-auth-invalid">认证数据无效</span>' : '';
         // 过期账号仍可手动切换检查登录状态；仅损坏的认证备份禁止切换。
         var expired = isIdentityExpired(a) || a.creditExpired;
@@ -20983,7 +21020,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var idVal = accountDisplayId(a, state.mask);
         card.innerHTML =
           '<div class="wbs-info">' +
-          '<div class="wbs-row1"><div class="wbs-name-group"><button type="button" class="wbs-account-name" data-uid="' + escAttr(a.uid) + '" aria-label="查看或编辑账号备注" aria-haspopup="dialog" aria-controls="wbs-account-note-popover" aria-expanded="false"><span class="wbs-name">' + esc(nameVal) + '</span><span class="wbs-account-name-edit" aria-hidden="true">' + MODEL_EDIT_SVG + '</span></button>' + badge + dailyRingsHtml(a) + checkinBadge + modelRateLimitBadge + invalidAuthBadge + '</div>' + ops + '</div>' +
+          '<div class="wbs-row1"><div class="wbs-name-group"><button type="button" class="wbs-account-name" data-uid="' + escAttr(a.uid) + '" aria-label="查看或编辑账号备注" aria-haspopup="dialog" aria-controls="wbs-account-note-popover" aria-expanded="false"><span class="wbs-name">' + esc(nameVal) + '</span><span class="wbs-account-name-edit" aria-hidden="true">' + MODEL_EDIT_SVG + '</span></button>' + badge + dailyRingsHtml(a) + checkinBadge + modelRateLimitBadge + freeQuotaBadge + invalidAuthBadge + '</div>' + ops + '</div>' +
           '<div class="wbs-meta wbs-secondary-row">' +
           '<div class="wbs-mi wbs-phone-cell' + (isUinMode ? ' wbs-uin-cell' : '') + '"><span class="wbs-lbl">' + idLbl + '</span><span class="wbs-val">' + esc(idVal) + '</span></div>' +
           '<div class="wbs-mi wbs-token-cell"><span class="wbs-lbl">有效期至</span><span class="wbs-val' + (ts.warn ? ' wbs-warn' : '') + '">' + esc(ts.label) + '</span></div>' +
@@ -21189,6 +21226,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         .then(function (data) {
           if (!alive || requestId !== state.accountRefreshId) return;
           render(data);
+          fetchAllAccountsFreeQuota();
           refreshPersonaNotice();
           // WorkBuddy can complete today's check-in outside WorkDaddy. Ask the
           // idempotent official endpoint for the current account only, then
@@ -21443,13 +21481,21 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         } else if (checkinBadge && nameGroup) {
           nameGroup.insertAdjacentHTML('beforeend', checkinBadge);
         }
-        var modelLimitSlot = nameGroup && nameGroup.querySelector('.wbs-model-rate-limit-slot');
+        var modelLimitSlot = nameGroup && nameGroup.querySelector('.wbs-model-rate-limit-slot:not(.wbs-free-quota-slot)');
         var modelLimitBadge = typeof modelRateLimitBadgeHtml === 'function' ? modelRateLimitBadgeHtml(account) : '';
         if (modelLimitSlot) {
           if (modelLimitBadge) modelLimitSlot.outerHTML = modelLimitBadge;
           else modelLimitSlot.remove();
         } else if (modelLimitBadge && nameGroup) {
           nameGroup.insertAdjacentHTML('beforeend', modelLimitBadge);
+        }
+        var freeQuotaSlot = nameGroup && nameGroup.querySelector('.wbs-free-quota-slot');
+        var freeQuotaBadge = typeof freeQuotaBadgeHtml === 'function' ? freeQuotaBadgeHtml(account) : '';
+        if (freeQuotaSlot) {
+          if (freeQuotaBadge) freeQuotaSlot.outerHTML = freeQuotaBadge;
+          else freeQuotaSlot.remove();
+        } else if (freeQuotaBadge && nameGroup) {
+          nameGroup.insertAdjacentHTML('beforeend', freeQuotaBadge);
         }
         if (cell) {
           // 不再整格隐藏/清空：过期时由 creditBlockHtml 展示「登录身份过期」诊断文案
@@ -21460,6 +21506,39 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         }
       }
       updateDailyProgressCells();
+    }
+
+    var freeQuotaRefreshId = 0;
+    function fetchAllAccountsFreeQuota() {
+      var serial = freeQuotaRefreshId = (freeQuotaRefreshId || 0) + 1;
+      return api('/api/model-quota/all').then(function (data) {
+        if (!alive || serial !== freeQuotaRefreshId || !data || !Array.isArray(data.accounts)) return;
+        var byUid = {};
+        data.accounts.forEach(function (item) {
+          if (item && item.uid) byUid[String(item.uid)] = item;
+        });
+        state.freeQuotaByUid = byUid;
+        updateFreeQuotaCells();
+      }).catch(function () {});
+    }
+
+    function updateFreeQuotaCells() {
+      if (!accountsPane) return;
+      var cards = accountsPane.querySelectorAll('.wbs-card');
+      for (var i = 0; i < cards.length; i++) {
+        var uid = String(cards[i].getAttribute('data-uid') || '');
+        var account = state.accounts.filter(function (item) { return String(item.uid) === uid; })[0];
+        if (!account) continue;
+        var nameGroup = cards[i].querySelector('.wbs-name-group');
+        var slot = nameGroup && nameGroup.querySelector('.wbs-free-quota-slot');
+        var badge = freeQuotaBadgeHtml(account);
+        if (slot) {
+          if (badge) slot.outerHTML = badge;
+          else slot.remove();
+        } else if (badge && nameGroup) {
+          nameGroup.insertAdjacentHTML('beforeend', badge);
+        }
+      }
     }
 
     // Completion events update existing rows without replacing the account list or scroll position.

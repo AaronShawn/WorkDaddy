@@ -725,8 +725,8 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         客户端过滤规则整体替换壳内发现函数（排除 WorkBuddy Code*），并清理旧壳里累积的
 //         重复启动器行；仅 macOS 打包与启动器变化，无 daemon 侧逻辑变化。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.15.2';
-const DAEMON_BUILD_ID = 'release-1.15.2-macos-cn-discovery-fix';
+const DAEMON_VERSION = '1.15.3';
+const DAEMON_BUILD_ID = 'release-1.15.3-all-accounts-free-quota';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -841,6 +841,22 @@ async function readAccountTokenForQuota(uid) {
   return wdCompatAuthToken(raw && raw.auth) || '';
 }
 
+// 1.15.3: 账号列表的免费额度查询覆盖所有本机已保存账号，未登录账号的凭据
+// 只能从加密备份读取；当前登录账号仍优先使用实时 live auth，避免用到旧 token。
+async function readAnyAccountBackupTokenForQuota(uid) {
+  const live = await readAccountTokenForQuota(uid).catch(() => '');
+  if (live) return live;
+  try {
+    const file = accountBackupFile(uid);
+    if (!fs.existsSync(file)) return '';
+    const raw = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(file, 'utf8')));
+    if (accountIdentity(raw.account) !== uid) return '';
+    return wdCompatAuthToken(raw && raw.auth) || '';
+  } catch (_) {
+    return '';
+  }
+}
+
 async function quotaTokenScanBase() {
   const accounts = listAccounts(DATA_DIR);
   const historyOptions = codeBuddyFiles ? codeBuddyFiles.tokenOptions({ excludeOwners: codeBuddyForeignOwnerIds() }) : null;
@@ -880,6 +896,8 @@ const modelQuotaService = createModelQuotaService({
   currentUid: () => String((currentAccount() || {}).uid || ''),
   currentAccount: () => currentAccount(),
   readAccountToken: readAccountTokenForQuota,
+  readAnyAccountToken: readAnyAccountBackupTokenForQuota,
+  listAccounts: () => listAccounts(DATA_DIR),
   getCachedAccount: (uid) => accountCreditCache.get(uid),
   listDailyUsage,
   syncCurrentUsage: (uid, token) => syncCurrentCreditUsage(uid, token),
@@ -15296,6 +15314,15 @@ function handleApi(req, res) {
       .catch((error) => {
         log('[quota] 额度查询失败: ' + String(error && error.message || error || '').slice(0, 200));
         return json(res, 502, { ok: false, uid: '', models: [], account: null, error: '额度查询失败' });
+      });
+  }
+
+  if (req.method === 'GET' && p === '/api/model-quota/all') {
+    return modelQuotaService.resolveAllAccounts()
+      .then((result) => json(res, 200, { ok: true, ...result }))
+      .catch((error) => {
+        log('[quota] 全账号额度查询失败: ' + String(error && error.message || error || '').slice(0, 200));
+        return json(res, 502, { ok: false, accounts: [], error: '全账号额度查询失败' });
       });
   }
 

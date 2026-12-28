@@ -4312,6 +4312,12 @@ async function reloadWorkBuddyPage(options = {}) {
     if (options.account && PROFILE.kind === 'workbuddy') {
       log(`[cdp] 切号后页面刷新流程结束 target=${reloadTarget || '-'} restartRequired=${accountSync ? accountSync.restartRequired === true : false} verified=${accountSync ? accountSync.verified === true : false} reason=${accountSync && accountSync.reason ? accountSync.reason : '-'} elapsed=${Math.max(0, Date.now() - reloadStartedAt)}ms`);
       dismissInheritedRateLimitAfterSwitch();
+      // 切号刷新会回到官方浅色，且这条刷新路径不保证触发 loadEventFired 的主题恢复；
+      // 显式恢复已保存主题与壁纸，避免切号后背景图消失、需要手动重新设置。
+      const caps = PROFILE.capabilities || {};
+      if (caps.theme && caps.themeTakeover !== false && typeof applyThemeWithNotReadyRetry === 'function') {
+        applyThemeWithNotReadyRetry().catch((e) => log('[theme] 切号后恢复主题失败: ' + e.message));
+      }
     }
     if (options.waitForInjection === false) return true;
     const mounted = await pending.ready;

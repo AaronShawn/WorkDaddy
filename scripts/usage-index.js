@@ -11,7 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { Worker } = require('node:worker_threads');
 const { DatabaseSync } = require('node:sqlite');
-const { hitRate, localDayString, tokenTotal } = require('./usage-normalize.js');
+const { hitRate, localDayString, tokenTotal, sessionRoot, walkJsonlFiles } = require('./usage-normalize.js');
 
 const MIN_SYNC_INTERVAL_MS = 15000;
 const AUTO_SYNC_INTERVAL_MS = 60000;
@@ -86,6 +86,8 @@ function createUsageIndex(options = {}) {
   let autoTimer = null;
   let stopped = false;
   let lastTriggerAt = 0;
+  let lastSyncedSignature = '';
+  let pendingSignature = '';
   let liveState = {
     state: 'idle',
     filesDone: 0,
@@ -154,20 +156,63 @@ function createUsageIndex(options = {}) {
     };
   }
 
+  // Cheap main-thread input check so the 60s auto sync does not spawn a worker
+  // (and re-open both SQLite databases) when no transcript or owner source changed.
+  function computeInputSignature(accountAliases) {
+    if (!dataRoot) return '';
+    let files = [];
+    try { files = walkJsonlFiles(sessionRoot(dataRoot), 50000); } catch (_) { files = []; }
+    let totalSize = 0;
+    let sum = 0;
+    const root = sessionRoot(dataRoot);
+    for (const file of files) {
+      const rel = path.relative(root, file.path).replace(/\\/g, '/');
+      const text = rel + '|' + (Number(file.size) || 0) + '|' + Math.round(Number(file.mtimeMs) || 0);
+      let h = 2166136261;
+      for (let i = 0; i < text.length; i++) {
+        h ^= text.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      sum = (sum + (h >>> 0)) >>> 0;
+      totalSize += Number(file.size) || 0;
+    }
+    let dbSig = 'missing';
+    try {
+      const st = fs.statSync(dbPath);
+      dbSig = st.size + ':' + Math.round(st.mtimeMs);
+    } catch (_) {}
+    let aliasSig = '';
+    if (accountAliases && typeof accountAliases === 'object') {
+      const keys = Object.keys(accountAliases).sort();
+      let h = 2166136261;
+      for (const key of keys) {
+        const text = key + '=' + accountAliases[key];
+        for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }
+      }
+      aliasSig = keys.length + ':' + (h >>> 0);
+    }
+    return files.length + ':' + totalSize + ':' + sum + ':' + dbSig + ':' + aliasSig;
+  }
+
   function startSync({ forceRebuild = false, bypassThrottle = false } = {}) {
     if (stopped || !dataRoot) return { started: false, status: getStatus() };
     if (worker) return { started: false, alreadyRunning: true, status: getStatus() };
+    let accountAliases = null;
+    try { accountAliases = getAccountAliases() || null; } catch (_) { accountAliases = null; }
+    const signature = computeInputSignature(accountAliases);
+    if (!forceRebuild && lastSyncedSignature && signature === lastSyncedSignature) {
+      return { started: false, unchanged: true, status: getStatus() };
+    }
     const now = Date.now();
     if (!forceRebuild && !bypassThrottle && now - lastTriggerAt < MIN_SYNC_INTERVAL_MS) {
       return { started: false, throttled: true, status: getStatus() };
     }
     lastTriggerAt = now;
     workerResult = null;
+    pendingSignature = signature;
     liveState = { ...liveState, state: 'building', lastError: '' };
     closeReadDb();
 
-    let accountAliases = null;
-    try { accountAliases = getAccountAliases() || null; } catch (_) { accountAliases = null; }
     try {
       worker = new Worker(workerFile, {
         workerData: { dataRoot, dbPath, indexDbPath, accountAliases, forceRebuild },
@@ -188,6 +233,7 @@ function createUsageIndex(options = {}) {
           filesTotal: Number(msg.filesTotal) || 0,
         };
       } else if (msg.type === 'done') {
+        lastSyncedSignature = pendingSignature;
         workerResult = {
           state: 'ready',
           filesDone: Number(msg.filesDone) || 0,

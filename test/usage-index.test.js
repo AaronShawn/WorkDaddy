@@ -235,3 +235,43 @@ test('usage-index: alias normalization and survivor re-attribution on copy delet
     try { fs.rmSync(env.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch (_) {}
   }
 });
+
+test('usage-index skips worker launch when inputs are unchanged', async () => {
+  const env = makeTempEnv();
+  try {
+    const line = JSON.stringify({
+      timestamp: Date.now(),
+      model: 'skip-test',
+      message: { usage: { input_tokens: 100, output_tokens: 20 } },
+    });
+    const f = path.join(env.projectsDir, 'sess-skip.jsonl');
+    fs.writeFileSync(f, line + '\n', 'utf8');
+    const index = createUsageIndex({ dataRoot: env.dataRoot, dbPath: env.dbPath, dataDir: env.dataDir });
+    try {
+      assert.equal(index.startSync({ bypassThrottle: true }).started, true);
+      const first = await waitForWorkerIdle(index);
+      assert.equal(first.state, 'ready');
+      assert.equal(first.uniqueCalls, 1);
+
+      const skipped = index.startSync({ bypassThrottle: true });
+      assert.equal(skipped.started, false);
+      assert.equal(skipped.unchanged, true);
+      assert.equal(index.getStatus().state, 'ready');
+
+      const line2 = JSON.stringify({
+        timestamp: Date.now() + 1000,
+        model: 'skip-test',
+        message: { usage: { input_tokens: 250, output_tokens: 30 } },
+      });
+      fs.appendFileSync(f, line2 + '\n', 'utf8');
+      assert.equal(index.startSync({ bypassThrottle: true }).started, true);
+      const second = await waitForWorkerIdle(index);
+      assert.equal(second.uniqueCalls, 2);
+    } finally {
+      index.shutdown();
+    }
+  } finally {
+    await new Promise((r) => setTimeout(r, 80));
+    try { fs.rmSync(env.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch (_) {}
+  }
+});

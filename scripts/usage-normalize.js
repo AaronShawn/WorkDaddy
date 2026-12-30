@@ -12,7 +12,8 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { createHash } = require('node:crypto');
+const crypto = require('node:crypto');
+const { createHash } = crypto;
 
 const TOKEN_FIELDS = Object.freeze({
   input: ['input_tokens', 'prompt_tokens', 'inputTokens', 'promptTokens'],
@@ -24,6 +25,10 @@ const TOKEN_FIELDS = Object.freeze({
 const USAGE_FIELD_HINT = new RegExp(
   '"(?:' + Array.from(new Set(Object.values(TOKEN_FIELDS).flat())).join('|') + ')"\\s*:'
 );
+const USAGE_FIELD_STRINGS = Object.freeze(Array.from(new Set(Object.values(TOKEN_FIELDS).flat())));
+const fastSha256 = typeof crypto.hash === 'function'
+  ? (value) => crypto.hash('sha256', value, 'hex')
+  : (value) => createHash('sha256').update(value).digest('hex');
 
 const INDEX_VERSION = 1;
 
@@ -159,10 +164,30 @@ function accountHintOf(record) {
   return '';
 }
 
+function mayContainUsage(value) {
+  const isText = typeof value === 'string';
+  if (!isText && !Buffer.isBuffer(value)) return false;
+  if (value.indexOf('"usage"') !== -1) return true;
+  for (let i = 0; i < USAGE_FIELD_STRINGS.length; i++) {
+    if (value.indexOf(USAGE_FIELD_STRINGS[i]) !== -1) return true;
+  }
+  return false;
+}
+
+function trimJsonLine(value) {
+  const raw = Buffer.isBuffer(value) ? value.toString('utf8') : String(value || '');
+  let start = 0;
+  while (start < raw.length && raw.charCodeAt(start) <= 32) start++;
+  if (start >= raw.length || raw.charCodeAt(start) !== 123) return '';
+  let end = raw.length;
+  while (end > start && raw.charCodeAt(end - 1) <= 32) end--;
+  return start === 0 && end === raw.length ? raw : raw.slice(start, end);
+}
+
 function extractCallFromLine(rawLine, meta = {}) {
-  const line = String(rawLine || '').trim();
-  if (!line || line.charCodeAt(0) !== 123) return { status: 'skip' };
-  if (line.indexOf('"usage"') === -1 && !USAGE_FIELD_HINT.test(line)) return { status: 'skip' };
+  if (!mayContainUsage(rawLine)) return { status: 'skip' };
+  const line = trimJsonLine(rawLine);
+  if (!line) return { status: 'skip' };
 
   let record;
   try {
@@ -185,7 +210,7 @@ function extractCallFromLine(rawLine, meta = {}) {
   const cacheWrite = cacheWriteField(usage);
   if (!(input || output || cacheWrite)) return { status: 'skip' };
 
-  const digest = createHash('sha256').update(line).digest('hex');
+  const digest = fastSha256(line);
   const timestamp = normalizeTimestamp(
     record.timestamp
     || record.created_at
@@ -287,6 +312,7 @@ module.exports = {
   USAGE_FIELD_HINT,
   tokenTotal,
   hitRate,
+  mayContainUsage,
   localDayString,
   normalizeTimestamp,
   parseSubagentInfo,

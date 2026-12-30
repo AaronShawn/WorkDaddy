@@ -25,7 +25,7 @@ const {
   computeWindowHash,
 } = require('./usage-normalize.js');
 
-const CHUNK_BYTES = 256 * 1024;
+const CHUNK_BYTES = 1024 * 1024;
 const COMMIT_BATCH_FILES = 16;
 
 function initSchema(db) {
@@ -363,7 +363,28 @@ function streamNewLines(filePath, startOffset, fileSize, meta, occMap) {
   let usageRows = 0;
   let badJson = 0;
   let currentOffset = startOffset;
-  let pendingBuf = Buffer.alloc(0);
+  let carry = null;
+
+  const handleLine = (lineBuf) => {
+    if (!lineBuf || lineBuf.length === 0) return;
+    let blank = true;
+    for (let i = 0; i < lineBuf.length; i++) {
+      if (lineBuf[i] > 32) { blank = false; break; }
+    }
+    if (blank) return;
+    parsedLines++;
+    const res = extractCallFromLine(lineBuf, meta);
+    if (res.status === 'bad_json') {
+      badJson++;
+      return;
+    }
+    if (res.status === 'call') {
+      usageRows++;
+      const occ = (occMap.get(res.digest) || 0) + 1;
+      occMap.set(res.digest, occ);
+      calls.push({ ...res, occurrence: occ, callKey: res.digest + ':' + occ });
+    }
+  };
 
   let fd;
   try {
@@ -378,32 +399,33 @@ function streamNewLines(filePath, startOffset, fileSize, meta, occMap) {
       pos += bytesRead;
 
       const slice = readBuf.subarray(0, bytesRead);
-      const combined = pendingBuf.length ? Buffer.concat([pendingBuf, slice]) : slice;
-
       let lineStart = 0;
-      while (true) {
-        const nl = combined.indexOf(10, lineStart); // '\n'
-        if (nl === -1) break;
-        const lineBuf = combined.subarray(lineStart, nl);
-        lineStart = nl + 1;
-        currentOffset += lineBuf.length + 1;
-
-        const line = lineBuf.toString('utf8');
-        if (!line || !line.trim()) continue;
-        parsedLines++;
-        const res = extractCallFromLine(line, meta);
-        if (res.status === 'bad_json') {
-          badJson++;
+      if (carry) {
+        const nl = slice.indexOf(10, 0);
+        if (nl === -1) {
+          const merged = Buffer.allocUnsafe(carry.length + bytesRead);
+          carry.copy(merged, 0);
+          slice.copy(merged, carry.length);
+          carry = merged;
           continue;
         }
-        if (res.status === 'call') {
-          usageRows++;
-          const occ = (occMap.get(res.digest) || 0) + 1;
-          occMap.set(res.digest, occ);
-          calls.push({ ...res, occurrence: occ, callKey: res.digest + ':' + occ });
-        }
+        const firstLine = Buffer.allocUnsafe(carry.length + nl);
+        carry.copy(firstLine, 0);
+        slice.copy(firstLine, carry.length, 0, nl);
+        carry = null;
+        currentOffset += firstLine.length + 1;
+        handleLine(firstLine);
+        lineStart = nl + 1;
       }
-      pendingBuf = lineStart < combined.length ? Buffer.from(combined.subarray(lineStart)) : Buffer.alloc(0);
+      while (true) {
+        const nl = slice.indexOf(10, lineStart);
+        if (nl === -1) break;
+        const lineBuf = slice.subarray(lineStart, nl);
+        lineStart = nl + 1;
+        currentOffset += lineBuf.length + 1;
+        handleLine(lineBuf);
+      }
+      if (lineStart < bytesRead) carry = Buffer.from(slice.subarray(lineStart));
     }
   } finally {
     if (fd !== undefined) {

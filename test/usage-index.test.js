@@ -306,3 +306,35 @@ test('usage-index caches session owners and refreshes them when workbuddy.db cha
     try { fs.rmSync(env.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch (_) {}
   }
 });
+
+test('usage-index streams lines that span read chunks without losing data', async () => {
+  const env = makeTempEnv();
+  try {
+    const bigPad = 'x'.repeat(1100 * 1024);
+    const line1 = JSON.stringify({
+      timestamp: Date.now() - 1000,
+      model: 'chunk-test',
+      message: { usage: { input_tokens: 1200, output_tokens: 80 } },
+      pad: bigPad,
+    });
+    const line2 = JSON.stringify({
+      timestamp: Date.now(),
+      model: 'chunk-test',
+      message: { usage: { input_tokens: 400, output_tokens: 20 } },
+    });
+    fs.writeFileSync(path.join(env.projectsDir, 'sess-chunk.jsonl'), line1 + '\n' + line2 + '\n', 'utf8');
+    const index = createUsageIndex({ dataRoot: env.dataRoot, dbPath: env.dbPath, dataDir: env.dataDir });
+    try {
+      index.startSync({ bypassThrottle: true });
+      const st = await waitForWorkerIdle(index);
+      assert.equal(st.state, 'ready');
+      assert.equal(st.uniqueCalls, 2);
+      assert.equal(index.getSummary({ includeSubagents: true }).allTime.total, 1700);
+    } finally {
+      index.shutdown();
+    }
+  } finally {
+    await new Promise((r) => setTimeout(r, 80));
+    try { fs.rmSync(env.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch (_) {}
+  }
+});

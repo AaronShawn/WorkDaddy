@@ -190,7 +190,7 @@ const { renderUsageReportHtml, renderUsageReportMarkdown } = require('./usage-re
 const { summarizeRunway } = require('./quota-runway.js');
 const { auditSessionStorage } = require('./session-storage-audit.js');
 const { EXPORT_TEMPLATES, PRINT_TEMPLATES, getTemplateMeta } = require('./session-export-templates.js');
-const { redactText, parseWorkBuddyTranscript, exportSessionMarkdown, exportSessionHtml, exportSessionJson } = require('./session-export-doc.js');
+const { redactText, parseWorkBuddyTranscript, filterParsedTurns, summarizeParsedTurns, exportSessionMarkdown, exportSessionHtml, exportSessionJson } = require('./session-export-doc.js');
 const { DOCX_TEMPLATES, buildSessionDocxBuffer } = require('./session-export-docx.js');
 const { findBrowserExecutable, renderHtmlToPdfFile } = require('./session-export-pdf.js');
 const { pickSaveFilePath } = require('./save-dialog.js');
@@ -15744,6 +15744,35 @@ function handleApi(req, res) {
     return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
   }
 
+  function findSessionJsonlPath(sid) {
+    const projectsRoot = path.join(PROFILE.dataRoot || '', 'projects');
+    const stack = fs.existsSync(projectsRoot) ? [projectsRoot] : [];
+    const targetName = sid + '.jsonl';
+    while (stack.length) {
+      const dir = stack.pop();
+      let entries;
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { continue; }
+      for (const e of entries) {
+        if (e.isSymbolicLink && e.isSymbolicLink()) continue;
+        const full = path.join(dir, e.name);
+        if (e.isFile() && e.name === targetName) return full;
+        if (e.isDirectory() && e.name !== 'subagents') stack.push(full);
+      }
+    }
+    return '';
+  }
+
+  function parseSelectedTurnsParam(raw) {
+    if (raw === undefined || raw === null || raw === '' || raw === '*') return null;
+    if (Array.isArray(raw)) {
+      return raw.map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0);
+    }
+    if (typeof raw === 'string') {
+      return raw.split(',').map((s) => Number(s.trim())).filter((n) => Number.isFinite(n) && n > 0);
+    }
+    return null;
+  }
+
   function buildSessionDocResult(params) {
     const sid = String(params.session || '').trim();
     if (!/^[a-zA-Z0-9_-]{4,120}$/.test(sid)) return { error: '无效的会话 ID', status: 400 };
@@ -15761,25 +15790,16 @@ function handleApi(req, res) {
       includeTools: params.includeTools !== '0' && params.includeTools !== false,
       brandPromo: params.brandPromo !== '0' && params.brandPromo !== false,
     };
-    const projectsRoot = path.join(PROFILE.dataRoot || '', 'projects');
-    let jsonlPath = '';
-    const stack = fs.existsSync(projectsRoot) ? [projectsRoot] : [];
-    const targetName = sid + '.jsonl';
-    while (stack.length && !jsonlPath) {
-      const dir = stack.pop();
-      let entries;
-      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { continue; }
-      for (const e of entries) {
-        if (e.isSymbolicLink && e.isSymbolicLink()) continue;
-        const full = path.join(dir, e.name);
-        if (e.isFile() && e.name === targetName) { jsonlPath = full; break; }
-        if (e.isDirectory() && e.name !== 'subagents') stack.push(full);
-      }
-    }
+    const jsonlPath = findSessionJsonlPath(sid);
     if (!jsonlPath) return { error: '未找到对应会话 JSONL 文件', status: 404 };
     const officialTitle = String(params.title || '').trim() || lookupOfficialSessionTitle(sid);
-    const parsed = parseWorkBuddyTranscript(jsonlPath, officialTitle ? { title: officialTitle } : {});
-    if (!parsed.sessionId) parsed.sessionId = sid;
+    const fullParsed = parseWorkBuddyTranscript(jsonlPath, officialTitle ? { title: officialTitle } : {});
+    if (!fullParsed.sessionId) fullParsed.sessionId = sid;
+    const selectedTurns = parseSelectedTurnsParam(params.selectedTurns);
+    const parsed = selectedTurns !== null ? filterParsedTurns(fullParsed, selectedTurns) : fullParsed;
+    if (selectedTurns !== null && (!Array.isArray(parsed.turns) || parsed.turns.length === 0)) {
+      return { error: '请至少选择一条对话再导出', status: 400 };
+    }
     const rawTitle = opts.redact ? redactText(parsed.title || sid.slice(0, 12), { maskPaths: opts.maskPaths }).text : String(parsed.title || sid.slice(0, 12));
     const titleSlug = rawTitle
       .replace(/[<>:"/\\|?*\x00-\x1f\s]+/g, '-')
@@ -15837,6 +15857,26 @@ function handleApi(req, res) {
       defaultPrintTemplate: 'matcha-print',
       pdfAvailable: !!findBrowserExecutable(),
     });
+  }
+
+  if (req.method === 'GET' && p === '/api/sessions/export-turns') {
+    try {
+      const sid = String(url.searchParams.get('session') || '').trim();
+      if (!/^[a-zA-Z0-9_-]{4,120}$/.test(sid)) return json(res, 400, { ok: false, error: '无效的会话 ID' });
+      const jsonlPath = findSessionJsonlPath(sid);
+      if (!jsonlPath) return json(res, 404, { ok: false, error: '未找到对应会话 JSONL 文件' });
+      const officialTitle = String(url.searchParams.get('title') || '').trim() || lookupOfficialSessionTitle(sid);
+      const parsed = parseWorkBuddyTranscript(jsonlPath, officialTitle ? { title: officialTitle } : {});
+      return json(res, 200, {
+        ok: true,
+        sessionId: parsed.sessionId || sid,
+        title: parsed.title || sid.slice(0, 12),
+        totalTurns: Array.isArray(parsed.turns) ? parsed.turns.length : 0,
+        turns: summarizeParsedTurns(parsed),
+      });
+    } catch (error) {
+      return json(res, 500, { ok: false, error: (error && error.message) || '读取对话列表失败' });
+    }
   }
 
   if (req.method === 'GET' && p === '/api/sessions/export-doc') {

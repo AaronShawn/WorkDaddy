@@ -7150,6 +7150,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         brandPromo: true,
         reveal: true,
         busy: false,
+        turnsLoading: true,
+        turnsError: '',
+        turns: [],
+        selected: {},
+        search: '',
+        lastClickedPos: -1,
+        resolvedTitle: sessionTitle || '',
       };
       try {
         var saved = JSON.parse(localStorage.getItem('wbs_quick_export_v1') || 'null');
@@ -7171,6 +7178,97 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       function activeTemplate() {
         return (state.format === 'pdf' || state.format === 'docx') ? state.printTemplate : state.htmlTemplate;
       }
+      function selectedIndices() {
+        var out = [];
+        for (var i = 0; i < state.turns.length; i++) {
+          var idx = state.turns[i].index;
+          if (state.selected[idx]) out.push(idx);
+        }
+        return out;
+      }
+      function filteredTurns() {
+        var q = String(state.search || '').trim().toLowerCase();
+        if (!q) return state.turns;
+        return state.turns.filter(function (t) {
+          return String(t.preview || '').toLowerCase().indexOf(q) >= 0
+            || String(t.index).indexOf(q) >= 0
+            || (t.role === 'user' ? '用户' : '助手').indexOf(q) >= 0;
+        });
+      }
+      function updateGoButtonAndCount() {
+        var countEl = mask.querySelector('[data-qexp-sel-count]');
+        var goBtn = mask.querySelector('[data-qexp-go]');
+        var sel = selectedIndices();
+        var total = state.turns.length;
+        if (countEl) {
+          countEl.textContent = state.turnsLoading ? '加载中…' : (total ? ('已选 ' + sel.length + ' / ' + total + ' 条') : '无可选对话');
+        }
+        if (goBtn && !state.busy) {
+          var nonePicked = !state.turnsLoading && !state.turnsError && total > 0 && sel.length === 0;
+          goBtn.disabled = nonePicked;
+          goBtn.textContent = nonePicked
+            ? '请至少选择 1 条对话'
+            : (total && sel.length < total ? ('导出所选 ' + sel.length + ' 条…') : '选择保存位置并导出…');
+        }
+      }
+      function renderTurnList() {
+        var box = mask.querySelector('[data-qexp-turn-list]');
+        if (!box) return;
+        if (state.turnsLoading) {
+          box.innerHTML = '<div class="wbs-qexp-turn-empty">正在读取会话对话列表…</div>';
+          updateGoButtonAndCount();
+          return;
+        }
+        if (state.turnsError) {
+          box.innerHTML = '<div class="wbs-qexp-turn-empty">' + esc(state.turnsError) + '（直接点击导出将包含全部对话）</div>';
+          updateGoButtonAndCount();
+          return;
+        }
+        var rows = filteredTurns();
+        if (!rows.length) {
+          box.innerHTML = '<div class="wbs-qexp-turn-empty">' + (state.turns.length ? '没有匹配的对话，换个关键词试试' : '未读取到可导出的对话轮次') + '</div>';
+          updateGoButtonAndCount();
+          return;
+        }
+        box.innerHTML = rows.map(function (t, pos) {
+          var checked = !!state.selected[t.index];
+          var roleTxt = t.role === 'user' ? '用户' : '助手';
+          var meta = [];
+          if (t.toolCount > 0) meta.push('工具 ' + t.toolCount);
+          if (t.hasThinking) meta.push('思考');
+          if (t.chars > 0) meta.push(t.chars + ' 字');
+          return '<label class="wbs-qexp-turn-row' + (checked ? ' is-checked' : '') + '" data-qexp-row-pos="' + pos + '" data-qexp-turn-idx="' + t.index + '">' +
+            '<input type="checkbox" data-qexp-turn-cb="' + t.index + '"' + (checked ? ' checked' : '') + '>' +
+            '<span class="wbs-qexp-turn-num">#' + String(t.index).padStart(2, '0') + '</span>' +
+            '<span class="wbs-qexp-turn-role is-' + t.role + '">' + roleTxt + '</span>' +
+            '<span class="wbs-qexp-turn-preview">' + esc(t.preview || '（无正文）') + '</span>' +
+            (meta.length ? '<span class="wbs-qexp-turn-meta">' + esc(meta.join(' · ')) + '</span>' : '') +
+          '</label>';
+        }).join('');
+        box.querySelectorAll('[data-qexp-turn-cb]').forEach(function (cb) {
+          cb.addEventListener('click', function (ev) {
+            var idx = Number(cb.getAttribute('data-qexp-turn-cb'));
+            var rowEl = cb.closest('[data-qexp-row-pos]');
+            var pos = rowEl ? Number(rowEl.getAttribute('data-qexp-row-pos')) : -1;
+            var nextVal = cb.checked;
+            if (ev.shiftKey && state.lastClickedPos >= 0 && pos >= 0) {
+              var lo = Math.min(state.lastClickedPos, pos);
+              var hi = Math.max(state.lastClickedPos, pos);
+              for (var k = lo; k <= hi; k++) {
+                if (rows[k]) state.selected[rows[k].index] = nextVal;
+              }
+              state.lastClickedPos = pos;
+              renderTurnList();
+              return;
+            }
+            state.selected[idx] = nextVal;
+            state.lastClickedPos = pos;
+            if (rowEl) rowEl.classList.toggle('is-checked', nextVal);
+            updateGoButtonAndCount();
+          });
+        });
+        updateGoButtonAndCount();
+      }
       function render() {
         var isPrint = state.format === 'pdf' || state.format === 'docx';
         var showTpl = state.format === 'html' || isPrint;
@@ -7181,13 +7279,27 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         mask.innerHTML =
           '<div class="wbs-modal wbs-qexp-modal" role="dialog" aria-modal="true">' +
             '<div class="wbs-modal-title">WorkDaddy 快速导出</div>' +
-            '<div class="wbs-qexp-sub">' + esc(sessionTitle || ('会话 ' + String(sessionId).slice(0, 12))) + ' · 点击后会弹出系统「另存为」窗口自由选位置</div>' +
+            '<div class="wbs-qexp-sub">' + esc(state.resolvedTitle || ('会话 ' + String(sessionId).slice(0, 12))) + ' · 参考 Voyager，可按轮次勾选导出 · 点击后弹出系统「另存为」窗口</div>' +
             '<div class="wbs-qexp-label">导出格式</div>' +
             '<div class="wbs-qexp-pills">' + fmtList.map(function (it) { return '<button type="button" data-qexp-fmt="' + it[0] + '" class="' + (state.format === it[0] ? 'active' : '') + '">' + it[1] + '</button>'; }).join('') + '</div>' +
             (showTpl
               ? '<div class="wbs-qexp-label">' + (isPrint ? '文档印刷模板（简约省墨）' : '网页展示模板') + '</div>' +
                 '<div class="wbs-qexp-pills">' + tplList.map(function (it) { return '<button type="button" data-qexp-tpl="' + it[0] + '" class="' + (activeTemplate() === it[0] ? 'active' : '') + '">' + it[1] + '</button>'; }).join('') + '</div>'
               : '') +
+            '<div class="wbs-qexp-turns-box">' +
+              '<div class="wbs-qexp-turns-head">' +
+                '<span class="wbs-qexp-label" style="margin:0">选择要导出的对话 <em data-qexp-sel-count class="wbs-qexp-sel-count">加载中…</em></span>' +
+                '<div class="wbs-qexp-mini-acts">' +
+                  '<button type="button" data-qexp-act="all">全选</button>' +
+                  '<button type="button" data-qexp-act="none">全不选</button>' +
+                  '<button type="button" data-qexp-act="invert">反选</button>' +
+                  '<button type="button" data-qexp-act="user">仅提问</button>' +
+                  '<button type="button" data-qexp-act="assistant">仅回复</button>' +
+                '</div>' +
+              '</div>' +
+              '<input type="search" class="wbs-qexp-search" data-qexp-search placeholder="搜索关键词筛选轮次（支持 Shift+点击连续勾选）" value="' + escAttr(state.search) + '">' +
+              '<div class="wbs-qexp-turn-list" data-qexp-turn-list></div>' +
+            '</div>' +
             '<div class="wbs-qexp-checks">' +
               '<label><input type="checkbox" data-qexp-opt="includeThinking"' + (state.includeThinking ? ' checked' : '') + '><span>包含思考过程</span></label>' +
               '<label><input type="checkbox" data-qexp-opt="includeTools"' + (state.includeTools ? ' checked' : '') + '><span>包含工具调用</span></label>' +
@@ -7209,29 +7321,60 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             saveExportPrefs(); render();
           });
         });
+        mask.querySelectorAll('[data-qexp-act]').forEach(function (b) {
+          b.addEventListener('click', function () {
+            var act = b.getAttribute('data-qexp-act');
+            var scope = state.search.trim() ? filteredTurns() : state.turns;
+            for (var i = 0; i < scope.length; i++) {
+              var t = scope[i];
+              if (act === 'all') state.selected[t.index] = true;
+              else if (act === 'none') state.selected[t.index] = false;
+              else if (act === 'invert') state.selected[t.index] = !state.selected[t.index];
+              else if (act === 'user') state.selected[t.index] = (t.role === 'user');
+              else if (act === 'assistant') state.selected[t.index] = (t.role === 'assistant');
+            }
+            renderTurnList();
+          });
+        });
+        var searchInput = mask.querySelector('[data-qexp-search]');
+        if (searchInput) {
+          searchInput.addEventListener('input', function () {
+            state.search = searchInput.value;
+            state.lastClickedPos = -1;
+            renderTurnList();
+          });
+        }
         mask.querySelectorAll('[data-qexp-opt]').forEach(function (cb) {
           cb.addEventListener('change', function () { state[cb.getAttribute('data-qexp-opt')] = cb.checked; });
         });
         mask.querySelector('[data-qexp-go]').addEventListener('click', function () {
           if (state.busy) return;
+          var sel = selectedIndices();
+          var hasPartial = !state.turnsLoading && !state.turnsError && state.turns.length > 0 && sel.length < state.turns.length;
+          if (!state.turnsLoading && !state.turnsError && state.turns.length > 0 && sel.length === 0) {
+            toast('请至少选择 1 条对话再导出', true, root);
+            return;
+          }
           state.busy = true;
           render();
+          var payload = {
+            session: sessionId,
+            title: state.resolvedTitle || sessionTitle || '',
+            format: state.format,
+            template: activeTemplate(),
+            includeThinking: state.includeThinking,
+            includeTools: state.includeTools,
+            redact: state.redact,
+            maskPaths: state.maskPaths,
+            brandPromo: state.brandPromo,
+            reveal: state.reveal,
+            askPath: true,
+          };
+          if (hasPartial) payload.selectedTurns = sel;
           api('/api/sessions/export-doc/save', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              session: sessionId,
-              title: sessionTitle || '',
-              format: state.format,
-              template: activeTemplate(),
-              includeThinking: state.includeThinking,
-              includeTools: state.includeTools,
-              redact: state.redact,
-              maskPaths: state.maskPaths,
-              brandPromo: state.brandPromo,
-              reveal: state.reveal,
-              askPath: true,
-            }),
+            body: JSON.stringify(payload),
           }).then(function (res) {
             if (res && res.canceled) {
               state.busy = false;
@@ -7246,11 +7389,29 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             render();
           });
         });
+        renderTurnList();
       }
       function close() { if (mask.isConnected) mask.remove(); }
       mask.addEventListener('click', function (e) { e.stopPropagation(); if (e.target === mask && !state.busy) close(); });
       render();
       root.appendChild(mask);
+      api('/api/sessions/export-turns?session=' + encodeURIComponent(sessionId) + (sessionTitle ? '&title=' + encodeURIComponent(sessionTitle) : '')).then(function (d) {
+        if (!mask.isConnected) return;
+        state.turns = Array.isArray(d && d.turns) ? d.turns : [];
+        if (!state.resolvedTitle && d && d.title) state.resolvedTitle = d.title;
+        state.selected = {};
+        for (var i = 0; i < state.turns.length; i++) state.selected[state.turns[i].index] = true;
+        state.turnsLoading = false;
+        state.turnsError = '';
+        var sub = mask.querySelector('.wbs-qexp-sub');
+        if (sub && state.resolvedTitle) sub.textContent = state.resolvedTitle + ' · 参考 Voyager，可按轮次勾选导出 · 点击后弹出系统「另存为」窗口';
+        renderTurnList();
+      }).catch(function (err) {
+        if (!mask.isConnected) return;
+        state.turnsLoading = false;
+        state.turnsError = '未能读取对话列表：' + (err && err.message ? err.message : '未知错误');
+        renderTurnList();
+      });
     }
     function hasNativeForkButton(footer) {
       return !!(footer && footer.querySelector('button[aria-label="从此处开始新对话"], svg[class*="forkActionIcon"]'));
@@ -24111,7 +24272,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-st-table{display:flex;flex-direction:column;gap:2px}.wbs-st-row{display:grid;grid-template-columns:minmax(0,1fr) 68px 68px 46px 52px;gap:8px;align-items:center;min-height:26px;font-size:11px;color:var(--wb-color-text-secondary,#667085);border-bottom:1px solid var(--wb-border-subtle,#eee)}.wbs-st-row:last-child{border-bottom:0}.wbs-st-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--wb-color-text-primary,#1f1f1f)}.wbs-st-row b,.wbs-st-row em{text-align:right;font-style:normal;font-variant-numeric:tabular-nums}.wbs-st-row b{color:var(--wb-color-text-primary,#1f1f1f)}',
     '.wbs-st-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.wbs-st-exp{height:22px;padding:0 7px;border:1px solid var(--wb-border-default,#d0d5dd);border-radius:5px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;font-size:10px;cursor:pointer}.wbs-st-exp:hover{border-color:var(--wbs-ctx-accent,#22a06b);color:var(--wbs-ctx-accent,#22a06b)}',
     '.wbs-st-tag{display:inline-block;margin-right:5px;padding:1px 5px;border-radius:4px;font-style:normal;font-size:9.5px;background:var(--wb-bg-tertiary,#e5e7eb);color:var(--wb-color-text-secondary,#667085)}.wbs-st-tag.is-warn{background:rgba(217,119,6,.16);color:#b45309}.wbs-st-tag.is-danger{background:rgba(220,38,38,.16);color:#b91c1c}.wbs-st-tag.is-dup{background:rgba(59,130,246,.14);color:#2563eb}',
-    '.wbs-qexp-modal{width:min(460px,calc(100vw - 32px));padding:18px 20px;display:flex;flex-direction:column;gap:10px}.wbs-qexp-sub{font-size:11.5px;color:var(--wb-color-text-secondary,#667085);margin-top:-4px;overflow-wrap:anywhere}.wbs-qexp-label{font-size:11.5px;font-weight:600;color:var(--wb-color-text-primary,#1f1f1f);margin-top:2px}.wbs-qexp-pills{display:flex;flex-wrap:wrap;gap:6px}.wbs-qexp-pills button{height:28px;padding:0 11px;border:1px solid var(--wb-border-default,#d0d5dd);border-radius:7px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-secondary,#667085);font:inherit;font-size:11.5px;cursor:pointer}.wbs-qexp-pills button.active{border-color:var(--wbs-ctx-accent,#3b6d11);background:color-mix(in srgb,var(--wbs-ctx-accent,#3b6d11) 12%,transparent);color:var(--wb-color-text-primary,#1f1f1f);font-weight:600}.wbs-qexp-checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;padding:8px 10px;border:1px solid var(--wb-border-subtle,#e5e7eb);border-radius:8px;background:var(--wb-bg-secondary,#fafafa);font-size:11px;color:var(--wb-color-text-secondary,#667085)}.wbs-qexp-checks label{display:flex;align-items:center;gap:6px;cursor:pointer}.wbs-qexp-checks input{margin:0;accent-color:var(--wbs-ctx-accent,#3b6d11)}',
+    '.wbs-qexp-modal{width:min(620px,calc(100vw - 32px));max-height:calc(100vh - 48px);overflow-y:auto;padding:18px 20px;display:flex;flex-direction:column;gap:10px}.wbs-qexp-sub{font-size:11.5px;color:var(--wb-color-text-secondary,#667085);margin-top:-4px;overflow-wrap:anywhere}.wbs-qexp-label{font-size:11.5px;font-weight:600;color:var(--wb-color-text-primary,#1f1f1f);margin-top:2px}.wbs-qexp-pills{display:flex;flex-wrap:wrap;gap:6px}.wbs-qexp-pills button{height:28px;padding:0 11px;border:1px solid var(--wb-border-default,#d0d5dd);border-radius:7px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-secondary,#667085);font:inherit;font-size:11.5px;cursor:pointer}.wbs-qexp-pills button.active{border-color:var(--wbs-ctx-accent,#3b6d11);background:color-mix(in srgb,var(--wbs-ctx-accent,#3b6d11) 12%,transparent);color:var(--wb-color-text-primary,#1f1f1f);font-weight:600}.wbs-qexp-turns-box{display:flex;flex-direction:column;gap:7px;padding:9px 10px;border:1px solid var(--wb-border-subtle,#e5e7eb);border-radius:9px;background:var(--wb-bg-secondary,#fafafa)}.wbs-qexp-turns-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.wbs-qexp-sel-count{font-style:normal;font-weight:500;font-size:11px;color:var(--wbs-ctx-accent,#3b6d11);margin-left:6px}.wbs-qexp-mini-acts{display:flex;flex-wrap:wrap;gap:4px}.wbs-qexp-mini-acts button{height:22px;padding:0 7px;border:1px solid var(--wb-border-default,#d0d5dd);border-radius:5px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-secondary,#667085);font:inherit;font-size:10.5px;cursor:pointer}.wbs-qexp-mini-acts button:hover{border-color:var(--wbs-ctx-accent,#3b6d11);color:var(--wb-color-text-primary,#1f1f1f)}.wbs-qexp-search{width:100%;height:28px;box-sizing:border-box;padding:0 9px;border:1px solid var(--wb-border-default,#d0d5dd);border-radius:6px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;font-size:11.5px;outline:none}.wbs-qexp-search:focus{border-color:var(--wbs-ctx-accent,#3b6d11)}.wbs-qexp-turn-list{display:flex;flex-direction:column;gap:3px;max-height:210px;overflow-y:auto;padding-right:2px}.wbs-qexp-turn-row{display:flex;align-items:center;gap:7px;padding:5px 7px;border:1px solid transparent;border-radius:6px;font-size:11.5px;color:var(--wb-color-text-primary,#1f1f1f);cursor:pointer;user-select:none}.wbs-qexp-turn-row:hover{background:var(--wb-bg-hover,rgba(0,0,0,.05))}.wbs-qexp-turn-row.is-checked{background:color-mix(in srgb,var(--wbs-ctx-accent,#3b6d11) 8%,transparent);border-color:color-mix(in srgb,var(--wbs-ctx-accent,#3b6d11) 24%,transparent)}.wbs-qexp-turn-row input{margin:0;flex:0 0 auto;accent-color:var(--wbs-ctx-accent,#3b6d11)}.wbs-qexp-turn-num{flex:0 0 26px;font-family:var(--wb-font-code-family,monospace);font-size:10.5px;color:var(--wb-color-text-secondary,#667085)}.wbs-qexp-turn-role{flex:0 0 auto;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:600;background:color-mix(in srgb,var(--wbs-ctx-accent,#3b6d11) 14%,transparent);color:var(--wbs-ctx-accent,#3b6d11)}.wbs-qexp-turn-role.is-user{background:var(--wb-bg-tertiary,#e5e7eb);color:var(--wb-color-text-primary,#1f1f1f)}.wbs-qexp-turn-preview{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wbs-qexp-turn-meta{flex:0 0 auto;font-size:10px;color:var(--wb-color-text-secondary,#667085);white-space:nowrap}.wbs-qexp-turn-empty{padding:14px 8px;text-align:center;font-size:11.5px;color:var(--wb-color-text-secondary,#667085)}.wbs-qexp-checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;padding:8px 10px;border:1px solid var(--wb-border-subtle,#e5e7eb);border-radius:8px;background:var(--wb-bg-secondary,#fafafa);font-size:11px;color:var(--wb-color-text-secondary,#667085)}.wbs-qexp-checks label{display:flex;align-items:center;gap:6px;cursor:pointer}.wbs-qexp-checks input{margin:0;accent-color:var(--wbs-ctx-accent,#3b6d11)}',
     '@media(max-width:700px){.wbs-st-cols{grid-template-columns:1fr}}',
     '@media(max-width:760px){.wbs-ctx-heat-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.wbs-quota-cap-label{display:none}}',
     '.wbs-ctx-ring{display:block;transform:rotate(-90deg);flex-shrink:0}.wbs-ctx-ring-bg{fill:none;stroke:var(--wb-border-default,rgba(0,0,0,.14));stroke-width:2.2}.wbs-ctx-ring-fg{fill:none;stroke:var(--wbs-ctx-accent);stroke-width:2.2;stroke-linecap:round;transition:stroke-dashoffset .25s ease,stroke .2s}.wbs-ctx-ring-fg[data-level="warn"]{stroke:var(--wb-status-warning,#d97706)}.wbs-ctx-ring-fg[data-level="crit"]{stroke:var(--wb-status-error,#dc2626)}.wbs-ctx-ring-fg[data-level="none"]{stroke:var(--wb-icon-tertiary,#9aa0a6)}',

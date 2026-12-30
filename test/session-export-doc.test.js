@@ -17,6 +17,8 @@ const {
   redactText,
   sanitizeTranscriptText,
   parseWorkBuddyTranscript,
+  filterParsedTurns,
+  summarizeParsedTurns,
   exportSessionMarkdown,
   exportSessionHtml,
   exportSessionJson,
@@ -454,4 +456,56 @@ test('HTML table parser preserves escaped pipes and pipes inside inline code', (
   assert.ok(html.includes('或运算'));
   assert.ok(html.includes('x | y'));
   assert.ok(html.includes('转义'));
+});
+
+test('summarizeParsedTurns and filterParsedTurns support selective export and recompute stats', () => {
+  const full = {
+    ...sampleParsed(),
+    turns: [
+      { index: 1, role: 'user', timestamp: '2026-12-01T08:00:00.000Z', text: '第一问：什么是增量索引？', thinking: '', tools: [] },
+      { index: 2, role: 'assistant', timestamp: '2026-12-01T08:01:00.000Z', text: '按偏移量只读新行。', thinking: '思', tools: [{ name: 'Read', status: 'success' }], usage: { input: 1000, output: 200, cacheRead: 600 } },
+      { index: 3, role: 'user', timestamp: '2026-12-01T08:02:00.000Z', text: '第二问：半行怎么办？', thinking: '', tools: [] },
+      { index: 4, role: 'assistant', timestamp: '2026-12-01T08:03:00.000Z', text: '不推进偏移，等下次换行。', thinking: '', tools: [], usage: { input: 500, output: 100, cacheRead: 100 } },
+    ],
+  };
+  const summary = summarizeParsedTurns(full);
+  assert.equal(summary.length, 4);
+  assert.equal(summary[1].hasThinking, true);
+  assert.equal(summary[1].toolCount, 1);
+  assert.ok(summary[0].preview.includes('第一问'));
+
+  const picked = filterParsedTurns(full, [3, 4]);
+  assert.deepEqual(picked.turns.map((t) => t.index), [3, 4]);
+  assert.equal(picked.stats.turns, 2);
+  assert.equal(picked.stats.inputTokens, 500);
+  assert.equal(picked.stats.outputTokens, 100);
+  assert.equal(picked.stats.totalTokens, 600);
+  assert.equal(picked.stats.hitRate, 20);
+  assert.equal(picked.startedAt, '2026-12-01T08:02:00.000Z');
+  assert.equal(picked.endedAt, '2026-12-01T08:03:00.000Z');
+
+  assert.equal(filterParsedTurns(full, undefined), full);
+  assert.equal(filterParsedTurns(full, '*'), full);
+  assert.equal(filterParsedTurns(full, []).turns.length, 0);
+});
+
+test('parseWorkBuddyTranscript parses WorkBuddy 5.13 input_text, output_text, camelCase callId and ai-title', () => {
+  const jsonl = [
+    JSON.stringify({ type: 'ai-title', aiTitle: '新格式标题验证' }),
+    JSON.stringify({ type: 'message', role: 'user', timestamp: 1735540000000, content: [{ type: 'input_text', text: '<system-reminder>sys</system-reminder>' }, { type: 'input_text', text: '<user_query>帮我检查一下导出</user_query>' }] }),
+    JSON.stringify({ type: 'function_call', callId: 'call_wb_1', name: 'Read', arguments: '{"file":"a.js"}', timestamp: 1735540001000 }),
+    JSON.stringify({ type: 'function_call_result', callId: 'call_wb_1', name: 'Read', status: 'completed', output: 'ok body', timestamp: 1735540002000 }),
+    JSON.stringify({ type: 'message', role: 'assistant', timestamp: 1735540003000, content: [{ type: 'output_text', text: '已经修复完成。' }] }),
+    JSON.stringify({ type: 'acp-terminal-state', stopReason: 'end_turn' }),
+    JSON.stringify({ type: 'context-usage', contextTokens: 12000 }),
+  ].join('\n');
+  const parsed = parseWorkBuddyTranscript(jsonl);
+  assert.equal(parsed.title, '新格式标题验证');
+  assert.equal(parsed.turns.length, 2);
+  assert.equal(parsed.turns[0].role, 'user');
+  assert.equal(parsed.turns[0].text, '帮我检查一下导出');
+  assert.equal(parsed.turns[1].role, 'assistant');
+  assert.equal(parsed.turns[1].text, '已经修复完成。');
+  assert.equal(parsed.turns[1].tools[0].status, 'success');
+  assert.equal(parsed.turns[1].tools[0].outputPreview, 'ok body');
 });

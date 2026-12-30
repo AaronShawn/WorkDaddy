@@ -187,7 +187,7 @@ function collectTextFromContent(content) {
   for (const item of content) {
     if (typeof item === 'string') parts.push(item);
     else if (item && typeof item === 'object') {
-      if (item.type === 'text' || (!item.type && typeof item.text === 'string')) {
+      if (item.type === 'text' || item.type === 'input_text' || item.type === 'output_text' || (!item.type && typeof item.text === 'string')) {
         if (typeof item.text === 'string') parts.push(item.text);
       }
     }
@@ -517,7 +517,7 @@ function parseWorkBuddyTranscript(jsonlPathOrContent, options) {
       outputPreview: '',
     };
     turn.tools.push(tool);
-    const callId = source.call_id || source.tool_call_id || source.tool_use_id || source.id || fn.id || '';
+    const callId = source.callId || source.call_id || source.tool_call_id || source.tool_use_id || source.id || fn.id || '';
     const ref = { tool, turn };
     allToolRefs.push(ref);
     if (callId && typeof callId === 'string') toolRegistry.set(callId, ref);
@@ -526,7 +526,7 @@ function parseWorkBuddyTranscript(jsonlPathOrContent, options) {
 
   const applyToolResult = (source) => {
     if (!source || typeof source !== 'object') return;
-    const callId = source.tool_use_id || source.call_id || source.tool_call_id || '';
+    const callId = source.callId || source.tool_use_id || source.call_id || source.tool_call_id || '';
     let ref = (callId && toolRegistry.get(callId)) || null;
     // Only fall back to a pending tool call when no explicit callId is present,
     // and restrict the fallback to the current assistant turn to avoid mis-attaching results.
@@ -605,6 +605,7 @@ function parseWorkBuddyTranscript(jsonlPathOrContent, options) {
       || (record.payload && record.payload.sessionId) || '';
     if (!sessionId && typeof recSessionId === 'string' && recSessionId.trim()) sessionId = recSessionId.trim();
     if (typeof record.title === 'string' && record.title.trim() && !titleFromMeta) titleFromMeta = record.title.trim();
+    if (typeof record.aiTitle === 'string' && record.aiTitle.trim() && !titleFromMeta) titleFromMeta = record.aiTitle.trim();
     if (typeof record.customTitle === 'string' && record.customTitle.trim()) titleFromMeta = record.customTitle.trim();
 
     const type = String(record.type || '').toLowerCase();
@@ -617,7 +618,7 @@ function parseWorkBuddyTranscript(jsonlPathOrContent, options) {
     const msgModel = modelOf(record, usageRaw);
     if (msgModel) sessionModel = msgModel;
 
-    if (type === 'session_meta' || type === 'summary' || type === 'file-history-snapshot') {
+    if (type === 'session_meta' || type === 'session-meta' || type === 'ai-title' || type === 'summary' || type === 'file-history-snapshot' || type === 'acp-terminal-state' || type === 'context-usage' || type === 'resend-fork-notice') {
       continue;
     }
 
@@ -1242,10 +1243,88 @@ function exportSessionJson(parsed, options) {
   return JSON.stringify(out, null, 2);
 }
 
+function filterParsedTurns(parsed, selectedIndices) {
+  const data = parsed && typeof parsed === 'object' ? parsed : {};
+  if (selectedIndices === undefined || selectedIndices === null || selectedIndices === '*') {
+    return data;
+  }
+  const allTurns = Array.isArray(data.turns) ? data.turns : [];
+  const keepSet = new Set(
+    (Array.isArray(selectedIndices) ? selectedIndices : [...selectedIndices])
+      .map((n) => Number(n))
+      .filter((n) => Number.isFinite(n) && n > 0)
+  );
+  const filteredTurns = allTurns.filter((t) => keepSet.has(Number(t && t.index)));
+  if (filteredTurns.length === allTurns.length) return data;
+
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let cacheReadTokens = 0;
+  let usageTurns = 0;
+  let firstMs = 0;
+  let lastMs = 0;
+  for (const t of filteredTurns) {
+    if (t && t.usage) {
+      usageTurns += 1;
+      inputTokens += Number(t.usage.input) || 0;
+      outputTokens += Number(t.usage.output) || 0;
+      cacheReadTokens += Number(t.usage.cacheRead) || 0;
+    }
+    const ms = normalizeTimestamp(t && t.timestamp);
+    if (ms) {
+      if (!firstMs || ms < firstMs) firstMs = ms;
+      if (!lastMs || ms > lastMs) lastMs = ms;
+    }
+  }
+  const totalTokens = inputTokens + outputTokens;
+  const hitRate = inputTokens > 0
+    ? Math.round((Math.min(cacheReadTokens, inputTokens) / inputTokens) * 1000) / 10
+    : 0;
+  return {
+    ...data,
+    startedAt: firstMs ? new Date(firstMs).toISOString() : '',
+    endedAt: lastMs ? new Date(lastMs).toISOString() : '',
+    stats: {
+      ...(data.stats || {}),
+      turns: filteredTurns.length,
+      calls: usageTurns,
+      totalTokens,
+      inputTokens,
+      outputTokens,
+      cacheReadTokens,
+      hitRate,
+    },
+    turns: filteredTurns,
+  };
+}
+
+function summarizeParsedTurns(parsed) {
+  const turns = Array.isArray(parsed && parsed.turns) ? parsed.turns : [];
+  return turns.map((t, idx) => {
+    const rawText = String((t && t.text) || '').replace(/\s+/g, ' ').trim();
+    const fallback = t && Array.isArray(t.tools) && t.tools.length
+      ? `[工具调用: ${t.tools.slice(0, 3).map((x) => x.name || 'tool').join(', ')}]`
+      : (t && t.thinking ? '[思考内容]' : '（无正文）');
+    const source = rawText || fallback;
+    const preview = source.length > 96 ? source.slice(0, 96) + '…' : source;
+    return {
+      index: Number(t && t.index) || (idx + 1),
+      role: (t && t.role) === 'user' ? 'user' : 'assistant',
+      timestamp: (t && t.timestamp) || '',
+      preview,
+      chars: String((t && t.text) || '').length,
+      hasThinking: Boolean(t && t.thinking && String(t.thinking).trim()),
+      toolCount: Array.isArray(t && t.tools) ? t.tools.length : 0,
+    };
+  });
+}
+
 module.exports = {
   redactText,
   sanitizeTranscriptText,
   parseWorkBuddyTranscript,
+  filterParsedTurns,
+  summarizeParsedTurns,
   exportSessionMarkdown,
   exportSessionHtml,
   exportSessionJson,

@@ -729,11 +729,10 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.15.2：修复 issue #39 macOS 国内版提示「未找到应用，启动失败」——打包脚本始终用最新
 //         客户端过滤规则整体替换壳内发现函数（排除 WorkBuddy Code*），并清理旧壳里累积的
 //         重复启动器行；仅 macOS 打包与启动器变化，无 daemon 侧逻辑变化。
-// 1.16.0：合入 v1.15.2 之后的未发版改动——毛玻璃与基础主题解耦并接入独立开关/模板（修复切号、
-//         页面刷新后主题丢失与昼夜自动切换恢复/手动覆盖）；账号面板展示所有本机账号免费模型
-//         剩余额度；新增全历史 Token 增量索引、标题栏上下文胶囊与活动热力图，并优化后台同步与
-//         JSONL 解析开销；兼容 WorkBuddy 5.14.1+ macOS 开发模式 CDP 启动与 dev 认证文件
-//         （issue #47/#48）。未发版前版本号保持 1.16.0。
+// 1.16.0：毛玻璃与基础主题解耦并接入独立开关/模板（修复切号、页面刷新后主题丢失与昼夜自动切换
+//         恢复/手动覆盖）；账号面板展示所有本机账号免费模型剩余额度；新增全历史 Token 增量索引、
+//         标题栏上下文胶囊与活动热力图，并优化后台同步与 JSONL 解析开销；兼容 WorkBuddy 5.14.1+
+//         macOS 开发模式 CDP 启动与 dev 认证文件（issue #47/#48）。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
 const DAEMON_VERSION = '1.16.0';
 const DAEMON_BUILD_ID = 'release-1.16.0-context-viewer-usage-index';

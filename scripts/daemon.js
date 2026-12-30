@@ -15652,13 +15652,39 @@ function handleApi(req, res) {
     return json(res, 200, { ok: true, ...activity });
   }
 
-  if (req.method === 'GET' && p === '/api/usage/report') {
-    const format = url.searchParams.get('format') === 'md' ? 'md' : 'html';
-    const theme = ['obsidian', 'eye-care', 'light'].includes(url.searchParams.get('theme')) ? url.searchParams.get('theme') : 'obsidian';
-    const redactAccount = url.searchParams.get('redact') !== '0';
-    const includeCost = url.searchParams.get('includeCost') !== '0';
-    const includeSubagents = url.searchParams.get('includeSubagents') !== '0';
-    const account = url.searchParams.get('account') || '';
+  function saveExportedFile(fileName, content) {
+    const os = require('node:os');
+    const outDir = path.join(os.homedir(), 'Downloads', 'WorkDaddy');
+    fs.mkdirSync(outDir, { recursive: true });
+    const safeName = String(fileName || 'workdaddy-export.html').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+    const ext = path.extname(safeName);
+    const stem = safeName.slice(0, safeName.length - ext.length);
+    let target = path.join(outDir, safeName);
+    let n = 1;
+    while (fs.existsSync(target) && n < 100) {
+      target = path.join(outDir, `${stem}-${n}${ext}`);
+      n++;
+    }
+    fs.writeFileSync(target, content, 'utf8');
+    return target;
+  }
+
+  function revealExportedFile(filePath) {
+    if (!filePath || !fs.existsSync(filePath)) return;
+    try {
+      const cmd = IS_WIN ? 'explorer.exe' : IS_LINUX ? 'xdg-open' : '/usr/bin/open';
+      const args = IS_WIN ? [`/select,${filePath}`] : IS_LINUX ? [path.dirname(filePath)] : ['-R', filePath];
+      spawn(cmd, args, { detached: true, stdio: 'ignore' }).unref();
+    } catch (_) {}
+  }
+
+  function buildUsageReportResult(params) {
+    const format = params.format === 'md' ? 'md' : 'html';
+    const theme = ['obsidian', 'eye-care', 'light'].includes(params.theme) ? params.theme : 'eye-care';
+    const redactAccount = params.redact !== '0' && params.redact !== false;
+    const includeCost = params.includeCost !== '0' && params.includeCost !== false;
+    const includeSubagents = params.includeSubagents !== '0' && params.includeSubagents !== false;
+    const account = params.account || '';
     const accounts = listAccounts(DATA_DIR);
     const curAcct = currentAccount();
     const summary = USAGE_INDEX.getSummary({ account, includeSubagents, accounts });
@@ -15682,34 +15708,28 @@ function handleApi(req, res) {
       accountLabel: account ? ((matchedAcct && matchedAcct.nickname) || account) : '全部账号（已去重）',
     };
     const opts = { theme, redactAccount, includeCost, brandFooter: true };
-    if (format === 'md') {
-      const md = renderUsageReportMarkdown(reportData, opts);
-      res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8', 'Content-Disposition': 'attachment; filename="workdaddy-usage-report.md"' });
-      return res.end(md);
-    }
-    const html = renderUsageReportHtml(reportData, opts);
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Disposition': 'attachment; filename="workdaddy-usage-report.html"' });
-    return res.end(html);
+    const content = format === 'md' ? renderUsageReportMarkdown(reportData, opts) : renderUsageReportHtml(reportData, opts);
+    const day = new Date().toISOString().slice(0, 10);
+    return {
+      format,
+      fileName: `workdaddy-usage-report-${day}.${format}`,
+      contentType: format === 'md' ? 'text/markdown; charset=utf-8' : 'text/html; charset=utf-8',
+      content,
+    };
   }
 
-  if (req.method === 'GET' && p === '/api/sessions/export-templates') {
-    return json(res, 200, { ok: true, templates: EXPORT_TEMPLATES, defaultTemplate: 'swiss-minimal' });
-  }
-
-  if (req.method === 'GET' && p === '/api/sessions/export-doc') {
-    const sid = String(url.searchParams.get('session') || '').trim();
-    if (!/^[a-zA-Z0-9_-]{4,120}$/.test(sid)) {
-      return json(res, 400, { ok: false, error: '无效的会话 ID' });
-    }
-    const format = ['html', 'md', 'json'].includes(url.searchParams.get('format')) ? url.searchParams.get('format') : 'html';
-    const template = getTemplateMeta(url.searchParams.get('template') || 'swiss-minimal').id;
+  function buildSessionDocResult(params) {
+    const sid = String(params.session || '').trim();
+    if (!/^[a-zA-Z0-9_-]{4,120}$/.test(sid)) return { error: '无效的会话 ID', status: 400 };
+    const format = ['html', 'md', 'json'].includes(params.format) ? params.format : 'html';
+    const template = getTemplateMeta(params.template || 'matcha-parchment').id;
     const opts = {
       template,
-      redact: url.searchParams.get('redact') !== '0',
-      maskPaths: url.searchParams.get('maskPaths') !== '0',
-      includeThinking: url.searchParams.get('includeThinking') !== '0',
-      includeTools: url.searchParams.get('includeTools') !== '0',
-      brandPromo: url.searchParams.get('brandPromo') !== '0',
+      redact: params.redact !== '0' && params.redact !== false,
+      maskPaths: params.maskPaths !== '0' && params.maskPaths !== false,
+      includeThinking: params.includeThinking !== '0' && params.includeThinking !== false,
+      includeTools: params.includeTools !== '0' && params.includeTools !== false,
+      brandPromo: params.brandPromo !== '0' && params.brandPromo !== false,
     };
     const projectsRoot = path.join(PROFILE.dataRoot || '', 'projects');
     let jsonlPath = '';
@@ -15726,27 +15746,63 @@ function handleApi(req, res) {
         if (e.isDirectory() && e.name !== 'subagents') stack.push(full);
       }
     }
-    if (!jsonlPath) return json(res, 404, { ok: false, error: '未找到对应会话 JSONL 文件' });
+    if (!jsonlPath) return { error: '未找到对应会话 JSONL 文件', status: 404 };
+    const parsed = parseWorkBuddyTranscript(jsonlPath);
+    if (!parsed.sessionId) parsed.sessionId = sid;
+    const safeFile = sid.slice(0, 16) + '-' + template;
+    const content = format === 'md'
+      ? exportSessionMarkdown(parsed, opts)
+      : (format === 'json' ? exportSessionJson(parsed, opts) : exportSessionHtml(parsed, opts));
+    const contentType = format === 'md'
+      ? 'text/markdown; charset=utf-8'
+      : (format === 'json' ? 'application/json; charset=utf-8' : 'text/html; charset=utf-8');
+    return {
+      format,
+      template,
+      fileName: `workdaddy-session-${safeFile}.${format}`,
+      contentType,
+      content,
+    };
+  }
+
+  if (req.method === 'GET' && p === '/api/usage/report') {
+    const out = buildUsageReportResult(Object.fromEntries(url.searchParams.entries()));
+    res.writeHead(200, { 'Content-Type': out.contentType, 'Content-Disposition': `attachment; filename="${out.fileName}"` });
+    return res.end(out.content);
+  }
+
+  if (req.method === 'POST' && p === '/api/usage/report/save') {
+    return readBody(req).then((body) => {
+      const out = buildUsageReportResult(body || {});
+      const savedPath = saveExportedFile(out.fileName, out.content);
+      if (!(body && body.reveal === false)) revealExportedFile(savedPath);
+      return json(res, 200, { ok: true, file: savedPath, fileName: path.basename(savedPath), bytes: Buffer.byteLength(out.content, 'utf8') });
+    }).catch((error) => json(res, 500, { ok: false, error: (error && error.message) || '保存战报失败' }));
+  }
+
+  if (req.method === 'GET' && p === '/api/sessions/export-templates') {
+    return json(res, 200, { ok: true, templates: EXPORT_TEMPLATES, defaultTemplate: 'matcha-parchment' });
+  }
+
+  if (req.method === 'GET' && p === '/api/sessions/export-doc') {
     try {
-      const parsed = parseWorkBuddyTranscript(jsonlPath);
-      if (!parsed.sessionId) parsed.sessionId = sid;
-      const safeFile = sid.slice(0, 16) + '-' + template;
-      if (format === 'md') {
-        const out = exportSessionMarkdown(parsed, opts);
-        res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8', 'Content-Disposition': `attachment; filename="workdaddy-session-${safeFile}.md"` });
-        return res.end(out);
-      }
-      if (format === 'json') {
-        const out = exportSessionJson(parsed, opts);
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="workdaddy-session-${safeFile}.json"` });
-        return res.end(out);
-      }
-      const out = exportSessionHtml(parsed, opts);
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Disposition': `attachment; filename="workdaddy-session-${safeFile}.html"` });
-      return res.end(out);
+      const out = buildSessionDocResult(Object.fromEntries(url.searchParams.entries()));
+      if (out.error) return json(res, out.status || 400, { ok: false, error: out.error });
+      res.writeHead(200, { 'Content-Type': out.contentType, 'Content-Disposition': `attachment; filename="${out.fileName}"` });
+      return res.end(out.content);
     } catch (error) {
       return json(res, 500, { ok: false, error: (error && error.message) || '导出文档失败' });
     }
+  }
+
+  if (req.method === 'POST' && p === '/api/sessions/export-doc/save') {
+    return readBody(req).then((body) => {
+      const out = buildSessionDocResult(body || {});
+      if (out.error) return json(res, out.status || 400, { ok: false, error: out.error });
+      const savedPath = saveExportedFile(out.fileName, out.content);
+      if (!(body && body.reveal === false)) revealExportedFile(savedPath);
+      return json(res, 200, { ok: true, file: savedPath, fileName: path.basename(savedPath), template: out.template, bytes: Buffer.byteLength(out.content, 'utf8') });
+    }).catch((error) => json(res, 500, { ok: false, error: (error && error.message) || '导出会话文档失败' }));
   }
 
   if (req.method === 'GET' && p === '/api/sessions/storage-audit') {

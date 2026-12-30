@@ -65,8 +65,8 @@ test('EXPORT_TEMPLATES exposes 4 distinct themes with metadata, palette and logo
     assert.ok(logo.startsWith('<svg ') && logo.endsWith('</svg>'));
     assert.ok(logo.includes('width="40"') && logo.includes('height="40"'));
   }
-  assert.equal(getTemplateMeta('does-not-exist').id, 'swiss-minimal');
-  assert.equal(getTemplateMeta().id, 'swiss-minimal');
+  assert.equal(getTemplateMeta('does-not-exist').id, 'matcha-parchment');
+  assert.equal(getTemplateMeta().id, 'matcha-parchment');
 });
 
 test('redactText strips all major credential families and reports count', () => {
@@ -261,7 +261,7 @@ test('exportSessionHtml builds self-contained pages for all 4 templates with str
 test('exportSessionHtml option toggles, fallback template and markdown rendering details', () => {
   const parsed = sampleParsed();
   const html = exportSessionHtml(parsed, { template: 'unknown-id', includeThinking: false, includeTools: false, brandPromo: false });
-  assert.ok(html.includes('wd-tpl-swiss-minimal'));
+  assert.ok(html.includes('wd-tpl-matcha-parchment'));
   assert.ok(!html.includes('wd-thinking-fold') && !html.includes('wd-tools-fold'));
   assert.ok(!html.includes('<footer class="wd-colophon">'));
   assert.ok(!html.includes('class="wd-masthead"'));

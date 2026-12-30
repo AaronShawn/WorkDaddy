@@ -35,7 +35,7 @@ const EXPORT_TEMPLATES = Object.freeze([
   }),
 ]);
 
-const FALLBACK_TEMPLATE_ID = 'swiss-minimal';
+const FALLBACK_TEMPLATE_ID = 'matcha-parchment';
 
 function getTemplateMeta(templateId) {
   const found = EXPORT_TEMPLATES.find((item) => item.id === templateId)

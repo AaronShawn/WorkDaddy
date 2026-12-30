@@ -11097,8 +11097,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             '<em>' + s.pct + '%</em>' +
             '<button type="button" class="wbs-st-exp" data-st-export="' + escAttr(s.sessionId) + '" title="按所选模板导出此会话为单文件 HTML">导出</button></div>';
         }).join('');
-        var tplOpts = [['obsidian-editorial', '曜石刊物'], ['matcha-parchment', '护眼手账'], ['aurora-glass', '极光玻璃'], ['swiss-minimal', '瑞士极简']].map(function (it) {
-          return '<option value="' + it[0] + '"' + ((usagePrefs.exportTemplate || 'swiss-minimal') === it[0] ? ' selected' : '') + '>' + it[1] + '</option>';
+        var tplOpts = [['matcha-parchment', '护眼手账（默认）'], ['obsidian-editorial', '曜石刊物'], ['aurora-glass', '极光玻璃'], ['swiss-minimal', '瑞士极简']].map(function (it) {
+          return '<option value="' + it[0] + '"' + ((usagePrefs.exportTemplate || 'matcha-parchment') === it[0] ? ' selected' : '') + '>' + it[1] + '</option>';
         }).join('');
         storagePaneEl.innerHTML =
           '<div class="wbs-ctx-hero-grid">' +
@@ -11113,7 +11113,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var tplSel = storagePaneEl.querySelector('[data-st-template]');
         if (tplSel) tplSel.addEventListener('change', function () { usagePrefs.exportTemplate = tplSel.value; saveUsagePrefs({ exportTemplate: tplSel.value }); });
         storagePaneEl.querySelectorAll('[data-st-export]').forEach(function (btn) {
-          btn.addEventListener('click', function () { downloadSessionDoc(btn.getAttribute('data-st-export'), 'html', usagePrefs.exportTemplate || 'swiss-minimal'); });
+          btn.addEventListener('click', function () { downloadSessionDoc(btn.getAttribute('data-st-export'), 'html', usagePrefs.exportTemplate || 'matcha-parchment', btn); });
         });
       }
       function loadStoragePane(force) {
@@ -11133,45 +11133,58 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           renderStoragePane();
         });
       }
-      function downloadSessionDoc(sessionId, format, template) {
+      function downloadSessionDoc(sessionId, format, template, triggerBtn) {
         if (!sessionId) return;
         var fmt = ['html', 'md', 'json'].indexOf(format) >= 0 ? format : 'html';
-        var tpl = template || usagePrefs.exportTemplate || 'swiss-minimal';
-        var qs = '?session=' + encodeURIComponent(sessionId) + '&format=' + fmt + '&template=' + encodeURIComponent(tpl) + '&redact=1&maskPaths=1&includeThinking=1&includeTools=1&brandPromo=1';
-        fetch(BASE + '/api/sessions/export-doc' + qs, { headers: typeof API_TOKEN !== 'undefined' && API_TOKEN ? { 'X-WorkDaddy-Token': API_TOKEN } : {} })
-          .then(function (res) { if (!res.ok) throw new Error('HTTP ' + res.status); return res.text(); })
-          .then(function (text) {
-            var mime = fmt === 'md' ? 'text/markdown' : (fmt === 'json' ? 'application/json' : 'text/html');
-            var blob = new Blob([text], { type: mime + ';charset=utf-8' });
-            var urlObj = URL.createObjectURL(blob);
-            var a = document.createElement('a');
-            a.href = urlObj;
-            a.download = 'workdaddy-session-' + sessionId.slice(0, 12) + '-' + tpl + '.' + fmt;
-            document.body.appendChild(a);
-            a.click();
-            setTimeout(function () { a.remove(); URL.revokeObjectURL(urlObj); }, 500);
-          }).catch(function (err) {
-            if (typeof toast === 'function') toast('导出会话文档失败：' + (err.message || err), true, root);
-          });
+        var tpl = template || usagePrefs.exportTemplate || 'matcha-parchment';
+        var prevText = triggerBtn ? triggerBtn.textContent : '';
+        if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = '导出中…'; }
+        api('/api/sessions/export-doc/save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            session: sessionId,
+            format: fmt,
+            template: tpl,
+            redact: true,
+            maskPaths: true,
+            includeThinking: true,
+            includeTools: true,
+            brandPromo: true,
+            reveal: true,
+          }),
+        }).then(function (res) {
+          if (typeof toast === 'function') toast('已导出到下载目录：' + (res && res.fileName ? res.fileName : 'WorkDaddy'), false, root);
+        }).catch(function (err) {
+          if (typeof toast === 'function') toast('导出会话文档失败：' + (err.message || err), true, root);
+        }).finally(function () {
+          if (triggerBtn) { triggerBtn.disabled = false; triggerBtn.textContent = prevText || '导出'; }
+        });
       }
-      function downloadUsageReport(format) {
+      function downloadUsageReport(format, triggerBtn) {
         var fmt = format === 'md' ? 'md' : 'html';
         var theme = document.documentElement.getAttribute('data-wbs-theme-id') === 'eye-care' ? 'eye-care' : (document.documentElement.classList.contains('cb-dark') ? 'obsidian' : 'light');
-        var qs = '?format=' + fmt + '&theme=' + theme + '&redact=1&includeCost=' + (usagePrefs.showCost !== false ? '1' : '0') + '&includeSubagents=' + (ctxState.includeSubagents ? '1' : '0') + (ctxState.account ? '&account=' + encodeURIComponent(ctxState.account) : '');
-        fetch(BASE + '/api/usage/report' + qs, { headers: typeof API_TOKEN !== 'undefined' && API_TOKEN ? { 'X-WorkDaddy-Token': API_TOKEN } : {} })
-          .then(function (res) { if (!res.ok) throw new Error('HTTP ' + res.status); return res.text(); })
-          .then(function (text) {
-            var blob = new Blob([text], { type: fmt === 'md' ? 'text/markdown;charset=utf-8' : 'text/html;charset=utf-8' });
-            var urlObj = URL.createObjectURL(blob);
-            var a = document.createElement('a');
-            a.href = urlObj;
-            a.download = 'workdaddy-usage-report.' + fmt;
-            document.body.appendChild(a);
-            a.click();
-            setTimeout(function () { a.remove(); URL.revokeObjectURL(urlObj); }, 500);
-          }).catch(function (err) {
-            if (typeof toast === 'function') toast('导出战报失败：' + (err.message || err), true, root);
-          });
+        var prevText = triggerBtn ? triggerBtn.textContent : '';
+        if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = '生成中…'; }
+        api('/api/usage/report/save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            format: fmt,
+            theme: theme,
+            redact: true,
+            includeCost: usagePrefs.showCost !== false,
+            includeSubagents: ctxState.includeSubagents !== false,
+            account: ctxState.account || '',
+            reveal: true,
+          }),
+        }).then(function (res) {
+          if (typeof toast === 'function') toast('战报已导出到下载目录：' + (res && res.fileName ? res.fileName : 'WorkDaddy'), false, root);
+        }).catch(function (err) {
+          if (typeof toast === 'function') toast('导出战报失败：' + (err.message || err), true, root);
+        }).finally(function () {
+          if (triggerBtn) { triggerBtn.disabled = false; triggerBtn.textContent = prevText; }
+        });
       }
       var livePaneEl = mask.querySelector('#wbs-live-pane');
       var liveState = { limit: 150, search: '', includeSubagents: true, loaded: false, requests: [], totalMatched: 0, runway: null };
@@ -11554,7 +11567,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var subCb = ctxOverviewEl.querySelector('[data-ctx-subagents]');
         if (subCb) subCb.addEventListener('change', function () { ctxState.includeSubagents = subCb.checked; saveUsagePrefs({ includeSubagents: subCb.checked }); loadCtxOverview(false); });
         ctxOverviewEl.querySelectorAll('[data-ctx-report]').forEach(function (btn) {
-          btn.addEventListener('click', function () { downloadUsageReport(btn.getAttribute('data-ctx-report')); });
+          btn.addEventListener('click', function () { downloadUsageReport(btn.getAttribute('data-ctx-report'), btn); });
         });
         ctxOverviewEl.querySelectorAll('[data-ctx-view]').forEach(function (btn) {
           btn.addEventListener('click', function () { ctxState.view = btn.getAttribute('data-ctx-view'); saveUsagePrefs({ heatView: ctxState.view }); renderCtxOverview(); });

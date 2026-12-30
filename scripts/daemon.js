@@ -729,19 +729,10 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.15.2：修复 issue #39 macOS 国内版提示「未找到应用，启动失败」——打包脚本始终用最新
 //         客户端过滤规则整体替换壳内发现函数（排除 WorkBuddy Code*），并清理旧壳里累积的
 //         重复启动器行；仅 macOS 打包与启动器变化，无 daemon 侧逻辑变化。
-// 1.15.3：nebula 毛玻璃主题接管改进——壁纸按魔数校验格式、本地 HTTP 壁纸 URL 规避超长
-//         data URL 被 Chromium 丢弃，配合注入层自定义下拉与全页玻璃令牌统一可读性。
-//         同时修复昼夜自动切换开启时，同周期内关闭重开/重载 WorkBuddy 跳过重注入主题的问题。
-// 1.15.4：背景蒙版默认提升到 20%（参考 dsh-wallpaper-engine scrim 0.25），避免亮壁纸下
-//         玻璃与文字可读性不足；不改已保存的 mask.json 用户设置。
-// 1.15.5：侧栏模糊与主区背景模糊拆成两块独立可调（/api/sidebar-blur，默认 0 不模糊），
-//         通知面板与头像菜单接入共享毛玻璃，弹层出现时给背后再叠一层模糊。
-// 1.15.6：切号/页面刷新后官方深色主题就绪晚于 CDP 首次检查时，restoreSavedTheme 有限重试，
-//         避免主题效果丢失。
-// 1.15.7：背景蒙版默认提升到 27%（仍不改已保存的 mask.json）；用量明细模型额度圆点左侧补内边距，
-//         避免 2px 光环被滚动容器裁剪。
-// 1.16.0：新增全历史增量 Token 索引（usage-index.sqlite + 后台 Worker）、标题栏常驻上下文胶囊
-//         与活动热力图面板（含子代理开关、全局去重与删文件扣减）。
+// 1.16.0：毛玻璃与基础主题解耦并接入独立开关/模板（修复切号、页面刷新后主题丢失与昼夜自动切换
+//         恢复/手动覆盖）；账号面板展示所有本机账号免费模型剩余额度；新增全历史 Token 增量索引、
+//         标题栏上下文胶囊与活动热力图，并优化后台同步与 JSONL 解析开销；兼容 WorkBuddy 5.14.1+
+//         macOS 开发模式 CDP 启动与 dev 认证文件（issue #47/#48）。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
 const DAEMON_VERSION = '1.16.0';
 const DAEMON_BUILD_ID = 'release-1.16.0-context-viewer-usage-index';
@@ -777,9 +768,16 @@ const CDP_PORT_FILE = path.join(DATA_DIR, 'cdp-port.json');
 // 启动器可能先拉起 daemon，再启动客户端。沿用启动器解析实际二进制的规则，
 // CDP 连接/自动更新后重新计算，不以 daemon 的 NODE_ENV 或 .info 修改时间猜测。
 function selectWorkBuddyAuthMode(port, binary) {
-  if (!IS_WIN || PROFILE.kind !== 'workbuddy' || PROFILE.customTarget) return;
-  const target = binary || resolveOfficialWindowsBinary(PROFILE.appPath, PROFILE.id, { platform: 'win32' }).binary;
-  setWorkBuddyAuthMode(workBuddyAuthMode(PROFILE, target, port));
+  if (PROFILE.kind !== 'workbuddy' || PROFILE.customTarget) return;
+  if (IS_WIN) {
+    const target = binary || resolveOfficialWindowsBinary(PROFILE.appPath, PROFILE.id, { platform: 'win32' }).binary;
+    setWorkBuddyAuthMode(workBuddyAuthMode(PROFILE, target, port));
+    return;
+  }
+  if (IS_MAC) {
+    const target = binary || PROFILE.appPath || '';
+    setWorkBuddyAuthMode(workBuddyAuthMode(PROFILE, target, port, 'darwin'));
+  }
 }
 selectWorkBuddyAuthMode(CDP_PORT_HINT);
 const UI_PORT_FILE = path.join(DATA_DIR, 'ui-port.json');
@@ -871,7 +869,7 @@ async function readAccountTokenForQuota(uid) {
   return wdCompatAuthToken(raw && raw.auth) || '';
 }
 
-// 1.15.3: 账号列表的免费额度查询覆盖所有本机已保存账号，未登录账号的凭据
+// 账号列表的免费额度查询覆盖所有本机已保存账号，未登录账号的凭据
 // 只能从加密备份读取；当前登录账号仍优先使用实时 live auth，避免用到旧 token。
 async function readAnyAccountBackupTokenForQuota(uid) {
   const live = await readAccountTokenForQuota(uid).catch(() => '');
@@ -4986,9 +4984,11 @@ function relaunchWorkBuddy() {
       throw new Error(`未找到 WorkBuddy 可执行文件: ${WORKBUDDY_BINARY}`);
     }
     log(`[logout] 未找到 WorkDaddy.app，直接重新启动 WorkBuddy（带 CDP 端口 ${port}）`);
+    const childEnv = getWorkBuddyLaunchEnv(PROFILE, DATA_DIR, 'darwin', process.env, { binary: WORKBUDDY_APP, cdpPort: port });
     const child = spawn(WORKBUDDY_BINARY, [`--remote-debugging-port=${port}`, ...(PROFILE.nativeDebugPort ? [`--inspect=127.0.0.1:${PROFILE.nativeDebugPort}`] : [])], {
       detached: true,
       stdio: 'ignore',
+      env: childEnv,
     });
     await new Promise((resolve, reject) => {
       child.once('error', reject);

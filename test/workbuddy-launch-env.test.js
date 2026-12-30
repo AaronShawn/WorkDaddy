@@ -96,6 +96,39 @@ test('Windows WorkBuddy 5.14.1+ uses the launched version for CDP on startup and
   assert.deepEqual(parent, { Node_Env: 'production' });
 });
 
+test('macOS WorkBuddy 5.14.1+ enables development CDP environment from the app bundle version', t => {
+  const dir = fixture(t);
+  const parent = Object.freeze({ NODE_ENV: 'production', HOME: dir });
+  const plist = (version) => `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>${version}</string></dict></plist>\n`;
+  for (const [id, authName] of [
+    ['workbuddy-cn', 'workbuddy-desktop-dev.info'],
+    ['workbuddy-ai', 'workbuddy-desktop-ai-dev.info'],
+  ]) {
+    const app = path.join(dir, id + '.app');
+    fs.mkdirSync(path.join(app, 'Contents'), { recursive: true });
+    const profile = { ...PROFILES[id], dataRoot: path.join(dir, 'data', id) };
+    const binary = path.join(app, 'Contents', 'MacOS', 'Electron');
+    for (const [version, enabled] of [
+      ['5.13.99', false], ['5.14.0', false], ['bad', false],
+      ['5.14.1', true], ['5.14.10', true], ['5.15.0', true], ['6.0.0', true],
+    ]) {
+      fs.writeFileSync(path.join(app, 'Contents', 'Info.plist'), plist(version), 'utf8');
+      const env = getWorkBuddyLaunchEnv(profile, dir, 'darwin', parent, { binary, cdpPort: 9222 });
+      assert.equal(env.NODE_ENV, enabled ? 'development' : 'production', `${id} ${version}`);
+      assert.equal(env.CODEBUDDY_AUTH_FILE_PATH, enabled ? path.join(profile.dataRoot, 'auth', authName) : undefined, `${id} ${version}`);
+    }
+    fs.writeFileSync(path.join(app, 'Contents', 'Info.plist'), plist('5.14.2'), 'utf8');
+    assert.equal(getWorkBuddyLaunchEnv(profile, dir, 'darwin', parent, { binary, cdpPort: undefined }).NODE_ENV, 'production');
+    assert.equal(getWorkBuddyLaunchEnv(profile, dir, 'darwin', parent, { binary, cdpPort: 0 }).NODE_ENV, 'production');
+    assert.equal(getWorkBuddyLaunchEnv({ ...profile, id: 'codebuddy-cn' }, dir, 'darwin', parent, { binary, cdpPort: 9222 }).NODE_ENV, 'production');
+    assert.equal(getWorkBuddyLaunchEnv({ ...profile, customTarget: true }, dir, 'darwin', parent, { binary, cdpPort: 9222 }).NODE_ENV, 'production');
+    assert.equal(getWorkBuddyLaunchEnv(profile, dir, 'linux', parent, { binary, cdpPort: 9222 }).NODE_ENV, 'production');
+    // App bundle path fallback when the caller passes no binary.
+    assert.equal(getWorkBuddyLaunchEnv({ ...profile, appPath: app }, dir, 'darwin', parent, { binary: '', cdpPort: 9222 }).NODE_ENV, 'development');
+  }
+  assert.deepEqual(parent, { NODE_ENV: 'production', HOME: dir });
+});
+
 test('unknown binaries, unrelated clients and invalid CDP ports preserve NODE_ENV', t => {
   const dir = fixture(t);
   const profile = { id: 'workbuddy-cn', dataRoot: dir, targetVersion: '5.15.0' };

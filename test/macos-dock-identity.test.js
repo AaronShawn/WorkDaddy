@@ -32,18 +32,24 @@ test('packaged macOS launcher starts the app through LaunchServices, not its Ele
     assert.ok(start > 0 && end > start);
     const launch = source.slice(start, end).replace('/usr/bin/open', 'capture_open');
     const app = path.join(dir, 'Client With Spaces.app');
-    fs.mkdirSync(app);
+    fs.mkdirSync(path.join(app, 'Contents'), { recursive: true });
+    fs.writeFileSync(path.join(app, 'Contents', 'Info.plist'), '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>5.14.2</string></dict></plist>\n', 'utf8');
     for (const [profile, port, inspector] of [
       ['workbuddy-cn', '9222', null], ['workbuddy-ai', '9223', null],
       ['codebuddy-cn', '9224', '9244'], ['codebuddy-intl', '9225', '9245'],
     ]) {
+      const devEnv = profile === 'workbuddy-cn'
+        ? ['--env', 'NODE_ENV=development', '--env', 'CODEBUDDY_AUTH_FILE_PATH=' + path.join(dir, '.workbuddy', 'auth', 'workbuddy-desktop-dev.info')]
+        : profile === 'workbuddy-ai'
+          ? ['--env', 'NODE_ENV=development', '--env', 'CODEBUDDY_AUTH_FILE_PATH=' + path.join(dir, '.workbuddy-ai', 'auth', 'workbuddy-desktop-ai-dev.info')]
+          : [];
       const output = execFileSync('/bin/bash', ['-s'], {
         input: 'set -eu\ncapture_open() { printf "%s\\n" "$@"; }\nnotify() { :; }\n' + launch,
-        env: { ...process.env, PROFILE: profile, PORT: port, APP_BIN: app + '/Contents/MacOS/Electron' },
+        env: { ...process.env, HOME: dir, PROFILE: profile, PORT: port, APP_BIN: app + '/Contents/MacOS/Electron' },
         encoding: 'utf8',
       });
       assert.deepEqual(output.trim().split('\n'), [
-        '-a', app, '--args', '--remote-debugging-port=' + port,
+        '-a', app, ...devEnv, '--args', '--remote-debugging-port=' + port,
         ...(inspector ? ['--inspect=127.0.0.1:' + inspector] : []),
       ], profile);
     }

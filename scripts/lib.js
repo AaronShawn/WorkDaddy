@@ -590,7 +590,7 @@ async function prepareCliAuth() {
   if (!OFFICIAL_AUTH) return;
   const hasDevState = clientAuthFiles(true).some(file =>
     ['', '.logged-out', '.migrated'].some(suffix => fs.existsSync(file + suffix)));
-  if (!IS_WIN && !hasDevState) return;
+  if (!IS_WIN && !IS_MAC && !hasDevState) return;
   try {
     const { parseUiPortState } = require('./ui-port.js');
     const port = parseUiPortState(fs.readFileSync(path.join(defaultDataDir(), 'ui-port.json'), 'utf8'), ACTIVE_PROFILE.id);

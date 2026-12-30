@@ -98,7 +98,11 @@ test('daily activity and credit nodes reuse one theme-aware colored popover', ()
   assert.doesNotMatch(inject, /className = 'wbs-credit-tooltip'/);
   assert.match(inject, /\.wbs-daily-detail i\.credit\{color:var\(--wbs-tip-credit\)\}/);
   assert.match(inject, /body\[data-vscode-theme-name\*="dark" i\][\s\S]*--wbs-ring-cat/);
-  assert.match(inject, /function onTokenStats\(\) \{\s*if \(typeof hideCreditTooltip === 'function'\) hideCreditTooltip\(\);\s*if \(typeof closeDailyProgressPopover === 'function'\) closeDailyProgressPopover\(\);/);
+  const onTokenStatsStart = inject.indexOf('function onTokenStats()');
+  assert.ok(onTokenStatsStart > 0);
+  const onTokenStats = inject.slice(onTokenStatsStart, inject.indexOf("var existing = document.getElementById('wbs-token-stats-modal')", onTokenStatsStart));
+  assert.match(onTokenStats, /__wbsPendingTokenStatsTab/);
+  assert.match(onTokenStats, /if \(typeof hideCreditTooltip === 'function'\) hideCreditTooltip\(\);\s*if \(typeof closeDailyProgressPopover === 'function'\) closeDailyProgressPopover\(\);/);
   assert.match(inject, /\} else \{\s*if \(typeof hideCreditTooltip === 'function'\) hideCreditTooltip\(\);\s*if \(typeof closeDailyProgressPopover === 'function'\) closeDailyProgressPopover\(\);\s*state\.accountRefreshId/);
   assert.match(inject, /成长计划/);
   assert.match(inject, /Buddy 旅行/);

@@ -1667,10 +1667,11 @@ test('credit expiry summary keeps per-account nodes and reuses the compact usage
   const modalStart = inject.indexOf('<div class="wbs-usage-tabs">');
   const modalTabs = inject.slice(modalStart, modalStart + 280);
   assert.ok(modalTabs.indexOf('data-usage-tab="credit"') < modalTabs.indexOf('data-usage-tab="token"'));
-  assert.match(modalTabs, /class="active" data-usage-tab="credit"/);
-  assert.match(inject, /<div data-usage-pane="token" hidden>/);
-  assert.match(inject, /<div data-usage-pane="credit">/);
-  assert.match(inject, /if \(mask\.querySelector\('\[data-usage-tab\]\.active'\).*loadCredits\(\); else load\(\);/);
+  assert.match(modalTabs, /startTab === 'credit' \? ' class="active"' : ''\) \+ ' data-usage-tab="credit"/);
+  assert.match(inject, /var startTab = initialTab === 'token' \? 'token' : 'credit';/);
+  assert.match(inject, /<div data-usage-pane="token"' \+ \(startTab === 'token' \? '' : ' hidden'\) \+ '>/);
+  assert.match(inject, /<div data-usage-pane="credit"' \+ \(startTab === 'credit' \? '' : ' hidden'\) \+ '>/);
+  assert.match(inject, /if \(mask\.querySelector\('\[data-usage-tab\]\.active'\)\.getAttribute\('data-usage-tab'\) === 'credit'\) loadCredits\(\);\s*else \{ api\('\/api\/usage\/reindex'/);
   assert.match(inject, /<select class="wbs-sess-select wbs-sess-time-select" id="wbs-sess-range-select"/);
   assert.match(inject, /\.wbs-sess-filters\{[^}]*display:grid/);
   assert.match(inject, /\.wbs-sess-filters\{[^}]*grid-template-columns:minmax\(0,1\.15fr\) minmax\(0,\.78fr\) minmax\(0,\.78fr\) minmax\(0,1\.29fr\)/);

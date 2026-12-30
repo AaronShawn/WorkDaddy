@@ -188,6 +188,7 @@ const { createCreditUsageStore } = require('./credit-usage-store.js');
 const { createModelQuotaService, MODEL_QUOTA_EXHAUST_REASON } = require('./model-quota.js');
 const { scanTokenStatsCached, scanTokenWindow, tokenStatsCacheReady } = require('./token-stats.js');
 const { queryUsageDetail } = require('./usage-detail.js');
+const { createUsageIndex } = require('./usage-index.js');
 const { classifyCheckinResult, checkinEndpointsForToken } = require('./checkin-result.js');
 const {
   DAY_MS: TOKEN_REFRESH_DAY_MS,
@@ -739,9 +740,11 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         避免主题效果丢失。
 // 1.15.7：背景蒙版默认提升到 27%（仍不改已保存的 mask.json）；用量明细模型额度圆点左侧补内边距，
 //         避免 2px 光环被滚动容器裁剪。
+// 1.16.0：新增全历史增量 Token 索引（usage-index.sqlite + 后台 Worker）、标题栏常驻上下文胶囊
+//         与活动热力图面板（含子代理开关、全局去重与删文件扣减）。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.15.3';
-const DAEMON_BUILD_ID = 'release-1.15.3-glass-decouple';
+const DAEMON_VERSION = '1.16.0';
+const DAEMON_BUILD_ID = 'release-1.16.0-context-viewer-usage-index';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -797,6 +800,14 @@ const MAX_BACKGROUND_BLUR_PX = 32;
 const MAX_SIDEBAR_BLUR_PX = 20;
 const CREDIT_USAGE_DB_FILE = path.join(DATA_DIR, 'credit-usage.db');
 const CREDIT_USAGE_STORE = createCreditUsageStore({ dbPath: CREDIT_USAGE_DB_FILE, profileId: PROFILE.id });
+const USAGE_INDEX = createUsageIndex({
+  dataRoot: PROFILE.dataRoot,
+  dbPath: PROFILE.sessionDb,
+  dataDir: DATA_DIR,
+  indexDbPath: path.join(DATA_DIR, 'usage-index.sqlite'),
+  getAccountAliases: buildUsageAccountAliases,
+  log,
+});
 const creditHistorySync = createCreditHistorySync({
   cacheFile: path.join(DATA_DIR, 'credit-stats-cache.json'),
   apiHost: PROFILE.apiHost,
@@ -7087,6 +7098,27 @@ function assertSessionAccountIdentity(uid) {
 }
 function sessionAccountAmbiguous(uid) {
   try { assertSessionAccountIdentity(uid); return false; } catch (_) { return true; }
+}
+function buildUsageAccountAliases() {
+  const aliases = {};
+  try {
+    const resolver = sessionAccountResolver();
+    const accounts = listAccounts(DATA_DIR);
+    for (const acc of accounts) {
+      const uid = String((acc && acc.uid) || '').trim();
+      const rawUid = String((acc && acc.rawUid) || '').trim();
+      if (rawUid && uid) {
+        try { aliases[rawUid] = resolver.identity(rawUid) || uid; } catch (_) { aliases[rawUid] = uid; }
+      }
+    }
+    const known = knownAccountIdentities(DATA_DIR);
+    for (const [rawUid, ids] of Object.entries(known || {})) {
+      if (Array.isArray(ids) && ids.length === 1 && ids[0]) {
+        try { aliases[rawUid] = resolver.identity(rawUid) || String(ids[0]).trim(); } catch (_) {}
+      }
+    }
+  } catch (_) {}
+  return aliases;
 }
 function sessionDatabaseParams(sql, params) {
   const mapped = params.slice();
@@ -15749,6 +15781,64 @@ function handleApi(req, res) {
       });
   }
 
+  if (req.method === 'GET' && p === '/api/usage/context') {
+    const sessionId = url.searchParams.get('session') || '';
+    const ctx = USAGE_INDEX.getContext(sessionId);
+    return json(res, 200, { ok: true, ...ctx });
+  }
+
+  if (req.method === 'GET' && p === '/api/usage/index-status') {
+    return json(res, 200, { ok: true, index: USAGE_INDEX.getStatus() });
+  }
+
+  if (req.method === 'POST' && p === '/api/usage/reindex') {
+    return readBody(req).then((body) => {
+      const forceRebuild = !!(body && body.force);
+      const started = USAGE_INDEX.startSync({ forceRebuild, bypassThrottle: true });
+      return json(res, 200, { ok: true, ...started });
+    }).catch((e) => json(res, 500, { ok: false, error: e.message || '触发索引失败' }));
+  }
+
+  if (req.method === 'GET' && p === '/api/usage/summary') {
+    const accounts = listAccounts(DATA_DIR);
+    const curAcct = currentAccount();
+    const includeSubagents = url.searchParams.get('includeSubagents') !== '0';
+    const account = url.searchParams.get('account') || '';
+    const model = url.searchParams.get('model') || '';
+    const summary = USAGE_INDEX.getSummary({ account, model, includeSubagents, accounts });
+    return json(res, 200, {
+      ok: true,
+      ...summary,
+      currentUid: (curAcct && curAcct.uid) || '',
+      accountOptions: accounts.map((a) => ({ uid: a.uid, nickname: a.nickname || '' })),
+    });
+  }
+
+  if (req.method === 'GET' && p === '/api/usage/activity') {
+    const includeSubagents = url.searchParams.get('includeSubagents') !== '0';
+    const activity = USAGE_INDEX.getActivity({
+      from: url.searchParams.get('from') || '',
+      to: url.searchParams.get('to') || '',
+      account: url.searchParams.get('account') || '',
+      model: url.searchParams.get('model') || '',
+      includeSubagents,
+    });
+    return json(res, 200, { ok: true, ...activity });
+  }
+
+  if (req.method === 'GET' && p === '/api/usage/breakdown') {
+    const accounts = listAccounts(DATA_DIR);
+    const includeSubagents = url.searchParams.get('includeSubagents') !== '0';
+    const breakdown = USAGE_INDEX.getBreakdown({
+      range: url.searchParams.get('range') || 'all',
+      account: url.searchParams.get('account') || '',
+      model: url.searchParams.get('model') || '',
+      includeSubagents,
+      accounts,
+    });
+    return json(res, 200, { ok: true, ...breakdown });
+  }
+
   if (req.method === 'GET' && p === '/api/usage/detail') {
     // 用量明细读的是客户端本地 transcript（~/.workbuddy/projects/*/*.jsonl）
     // 与 session_usage.credit_json 的轮次级积分，仅 WorkBuddy 系客户端适用。
@@ -18754,6 +18844,7 @@ const automationAgentInboxTimer = setInterval(() => {
 }, 1000);
 automationAgentInboxTimer.unref && automationAgentInboxTimer.unref();
 CREDIT_USAGE_STORE.initialize().catch((error) => log('[credits-usage] 初始化数据库失败: ' + error.message));
+USAGE_INDEX.startAutoSync();
 // 首次启动初始化（新电脑 / 数据目录为空时）：内置壁纸 + WorkDaddy 主题 + 默认蒙版 10%
 initBuiltinAssets();
 // 启动时刷新决策弹窗规则到最新版本（已启用时替换旧规则段）
@@ -18892,6 +18983,7 @@ if (!IS_PORTABLE_WIN) {
 
 process.on('SIGTERM', () => {
   log('收到 SIGTERM，退出');
+  try { USAGE_INDEX.shutdown(); } catch (_) {}
   try { if (codeBuddyNative) codeBuddyNative.close(); } catch (_) {}
   releaseDaemonLock();
   try { stopCaffeinate(); } catch (_) {}
@@ -18901,11 +18993,13 @@ process.on('SIGTERM', () => {
   process.exit(0);
 });
 process.on('SIGINT', () => {
+  try { USAGE_INDEX.shutdown(); } catch (_) {}
   try { if (codeBuddyNative) codeBuddyNative.close(); } catch (_) {}
   releaseDaemonLock();
   process.exit(0);
 });
 process.on('exit', () => {
+  try { USAGE_INDEX.shutdown(); } catch (_) {}
   try { if (codeBuddyNative) codeBuddyNative.close(); } catch (_) {}
   releaseDaemonLock();
 });

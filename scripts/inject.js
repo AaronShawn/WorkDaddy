@@ -7111,12 +7111,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var footer = footers[i];
         var feedback = footer.querySelector('[class*="assistantFeedback"]');
         if (!feedback || feedback.querySelector('.wbs-quick-export-button')) continue;
-        var btn = el('button', 'wbs-fork-button wbs-quick-export-button');
+        var btn = el('button', 'wbs-quick-export-button');
         btn.type = 'button';
         btn.title = 'WorkDaddy 快速导出（HTML / PDF / Word / Markdown / JSON）';
         btn.setAttribute('aria-label', 'WorkDaddy 快速导出');
         btn.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 19h14"/></svg>';
-        feedback.insertBefore(btn, feedback.firstChild);
+        var existingFork = feedback.querySelector('.wbs-fork-button');
+        if (existingFork && existingFork.nextSibling) {
+          feedback.insertBefore(btn, existingFork.nextSibling);
+        } else if (existingFork) {
+          feedback.appendChild(btn);
+        } else {
+          feedback.insertBefore(btn, feedback.firstChild);
+        }
       }
     }
     listen(document, 'click', function (event) {
@@ -22845,7 +22852,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       debugPanel.remove();
       var tags = document.querySelectorAll('.wbs-queue-tag');
       Array.prototype.forEach.call(tags, function (tag) { tag.remove(); });
-      document.querySelectorAll('.wbs-fork-button').forEach(function (button) { button.remove(); });
+      document.querySelectorAll('.wbs-fork-button, .wbs-quick-export-button').forEach(function (button) { button.remove(); });
+      var qexpModal = document.getElementById('wbs-quick-export-modal');
+      if (qexpModal) qexpModal.remove();
       if (css) css.remove();
       if (window.__wbsDiag === buildDiag) {
         try { delete window.__wbsDiag; } catch (e) { window.__wbsDiag = null; }
@@ -23020,12 +23029,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '@media(max-width:620px){.wbs-session-usage-summary{padding-left:0;padding-right:0}.wbs-session-usage-main{gap:9px}.wbs-session-usage-popover{width:calc(100vw - 16px)}}',
     '.wbs-daily-rings,.wbs-status-popover{--wbs-ring-growth:var(--wb-button-primary-bg);--wbs-ring-rewards:var(--wb-button-primary-bg);--wbs-ring-cat:var(--wb-button-primary-bg);--wbs-tip-credit:var(--wb-button-primary-bg);--wbs-liquid-fill:var(--wb-button-primary-bg);--wbs-liquid-bg:color-mix(in srgb,var(--wb-button-primary-bg) 12%,var(--wb-bg-secondary,#f6f7f8));--wbs-liquid-ink:color-mix(in srgb,var(--wb-button-primary-bg) 72%,var(--wb-color-text-primary,#1f1f1f))}',
     '.wbs-root.wbs-no-stash .wbs-stash-inline{display:none !important}',
-    '.wbs-fork-button{display:flex;flex:0 0 24px;align-items:center;justify-content:center;width:24px;height:24px;box-sizing:border-box;padding:0;border:0;border-radius:8px;background:transparent;color:var(--wb-icon-secondary,rgba(0,0,0,.7));cursor:pointer;transition:color .15s ease,background-color .15s ease}',
-    '.wbs-fork-button:hover{background:var(--wb-bg-hover,rgba(0,0,0,.06));color:var(--wb-color-text-primary,#1f1f1f)}',
-    '.wbs-fork-button:focus-visible{outline:2px solid var(--wb-accent-blue,#4f86ff);outline-offset:2px}',
-    '.wbs-fork-button:disabled{opacity:.45;cursor:default}',
-    'html.cb-dark .wbs-fork-button,html[data-theme="dark"] .wbs-fork-button,body[data-vscode-theme-name*="dark" i] .wbs-fork-button{color:var(--wb-icon-secondary,rgba(255,255,255,.7))}',
-    'html.cb-dark .wbs-fork-button:hover,html[data-theme="dark"] .wbs-fork-button:hover,body[data-vscode-theme-name*="dark" i] .wbs-fork-button:hover{color:var(--wb-color-text-primary,#f2f3f5);background:var(--wb-bg-hover,rgba(255,255,255,.1))}',
+    '.wbs-fork-button,.wbs-quick-export-button{display:flex;flex:0 0 24px;align-items:center;justify-content:center;width:24px;height:24px;box-sizing:border-box;padding:0;border:0;border-radius:8px;background:transparent;color:var(--wb-icon-secondary,rgba(0,0,0,.7));cursor:pointer;transition:color .15s ease,background-color .15s ease}',
+    '.wbs-fork-button:hover,.wbs-quick-export-button:hover{background:var(--wb-bg-hover,rgba(0,0,0,.06));color:var(--wb-color-text-primary,#1f1f1f)}',
+    '.wbs-fork-button:focus-visible,.wbs-quick-export-button:focus-visible{outline:2px solid var(--wb-accent-blue,#4f86ff);outline-offset:2px}',
+    '.wbs-fork-button:disabled,.wbs-quick-export-button:disabled{opacity:.45;cursor:default}',
+    'html.cb-dark .wbs-fork-button,html[data-theme="dark"] .wbs-fork-button,body[data-vscode-theme-name*="dark" i] .wbs-fork-button,html.cb-dark .wbs-quick-export-button,html[data-theme="dark"] .wbs-quick-export-button,body[data-vscode-theme-name*="dark" i] .wbs-quick-export-button{color:var(--wb-icon-secondary,rgba(255,255,255,.7))}',
+    'html.cb-dark .wbs-fork-button:hover,html[data-theme="dark"] .wbs-fork-button:hover,body[data-vscode-theme-name*="dark" i] .wbs-fork-button:hover,html.cb-dark .wbs-quick-export-button:hover,html[data-theme="dark"] .wbs-quick-export-button:hover,body[data-vscode-theme-name*="dark" i] .wbs-quick-export-button:hover{color:var(--wb-color-text-primary,#f2f3f5);background:var(--wb-bg-hover,rgba(255,255,255,.1))}',
     /* 会话消息索引：跟随官方消息视口定位，tooltip 使用主题感知的毛玻璃表面 */
     'html[data-wbs-message-nav] aside.conversation-history-navigation{display:none!important}',
     '.wbs-message-nav-root{position:fixed;width:24px;z-index:1000;pointer-events:none;user-select:none;-webkit-user-select:none;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--wb-color-text-primary,#1f1f1f)}',

@@ -186,6 +186,7 @@ const { scanTokenStatsCached, scanTokenWindow, tokenStatsCacheReady } = require(
 const { queryUsageDetail } = require('./usage-detail.js');
 const { createUsageIndex } = require('./usage-index.js');
 const { estimateBreakdownCost, formatMoney, computeSubscriptionRoi } = require('./usage-pricing.js');
+const { summarizeRunway } = require('./quota-runway.js');
 const { classifyCheckinResult, checkinEndpointsForToken } = require('./checkin-result.js');
 const {
   DAY_MS: TOKEN_REFRESH_DAY_MS,
@@ -729,8 +730,8 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.16.0：新增全历史增量 Token 索引（usage-index.sqlite + 后台 Worker）、标题栏常驻上下文胶囊
 //         与活动热力图面板（含子代理开关、全局去重与删文件扣减）。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.17.0';
-const DAEMON_BUILD_ID = 'release-1.17.0-context-viewer-analytics-ux';
+const DAEMON_VERSION = '1.18.0';
+const DAEMON_BUILD_ID = 'release-1.18.0-context-viewer-observability';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -15645,6 +15646,27 @@ function handleApi(req, res) {
       includeSubagents,
     });
     return json(res, 200, { ok: true, ...activity });
+  }
+
+  if (req.method === 'GET' && p === '/api/usage/requests') {
+    const includeSubagents = url.searchParams.get('includeSubagents') !== '0';
+    const data = USAGE_INDEX.getRecentRequests({
+      limit: Number(url.searchParams.get('limit')) || 150,
+      account: url.searchParams.get('account') || '',
+      model: url.searchParams.get('model') || '',
+      sessionId: url.searchParams.get('session') || '',
+      includeSubagents,
+    });
+    return json(res, 200, { ok: true, ...data });
+  }
+
+  if (req.method === 'GET' && p === '/api/usage/runway') {
+    return modelQuotaService.resolve()
+      .then((quota) => {
+        const runway = summarizeRunway(quota);
+        return json(res, 200, { ok: true, ...runway, uid: quota && quota.uid || '' });
+      })
+      .catch((error) => json(res, 502, { ok: false, error: (error && error.message) || '燃尽预测计算失败' }));
   }
 
   if (req.method === 'GET' && p === '/api/usage/day-detail') {

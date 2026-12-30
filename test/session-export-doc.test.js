@@ -1,0 +1,303 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const {
+  EXPORT_TEMPLATES,
+  getTemplateMeta,
+  buildTemplateCss,
+  buildBrandLogoSvg,
+} = require('../scripts/session-export-templates');
+const {
+  redactText,
+  parseWorkBuddyTranscript,
+  exportSessionMarkdown,
+  exportSessionHtml,
+  exportSessionJson,
+} = require('../scripts/session-export-doc');
+const { buildSampleJsonl } = require('../scripts/render-export-previews');
+
+function makeTempDir(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-session-export-'));
+  t.after(() => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {} });
+  return dir;
+}
+
+function sampleParsed() {
+  return parseWorkBuddyTranscript(buildSampleJsonl(), { title: 'SQLite 增量索引器性能优化实战' });
+}
+
+const FAKE_SK = 'sk-test1234567890abcdef123456';
+
+test('EXPORT_TEMPLATES exposes 4 distinct themes with metadata, palette and logo', () => {
+  assert.equal(EXPORT_TEMPLATES.length, 4);
+  assert.deepEqual(EXPORT_TEMPLATES.map((t) => t.id), [
+    'obsidian-editorial', 'matcha-parchment', 'aurora-glass', 'swiss-minimal',
+  ]);
+  const expectedPalette = {
+    'obsidian-editorial': { bg: '#0f1117', surface: '#171a23', accent: '#d4af6a' },
+    'matcha-parchment': { bg: '#f4f7ef', surface: '#fbfdf8', accent: '#3b6d11' },
+    'aurora-glass': { bg: '#0d1021' },
+    'swiss-minimal': { bg: '#ffffff', text: '#111111', accent: '#16a34a' },
+  };
+  const seenOrder = new Set();
+  for (const tpl of EXPORT_TEMPLATES) {
+    assert.ok(tpl.name && tpl.nameEn && tpl.tagline);
+    assert.ok(!seenOrder.has(tpl.previewOrder));
+    seenOrder.add(tpl.previewOrder);
+    const meta = getTemplateMeta(tpl.id);
+    assert.equal(meta.id, tpl.id);
+    for (const [k, hex] of Object.entries(expectedPalette[tpl.id])) {
+      assert.equal(meta.palette[k], hex);
+    }
+    const css = buildTemplateCss(tpl.id);
+    assert.ok(css.includes(tpl.palette.bg));
+    assert.ok(css.includes('@media print'));
+    assert.ok(css.includes('@media (max-width: 760px)'));
+    assert.ok(css.includes('details') && css.includes('summary'));
+    assert.ok(css.includes('.wd-tool-chip') && css.includes('.wd-code') && css.includes('.wd-colophon'));
+    assert.ok(!/@import\s|url\(\s*['"]?https?:/i.test(css), 'CSS must not load remote assets');
+    const logo = buildBrandLogoSvg(tpl.id, 99);
+    assert.ok(logo.startsWith('<svg ') && logo.endsWith('</svg>'));
+    assert.ok(logo.includes('width="40"') && logo.includes('height="40"'));
+  }
+  assert.equal(getTemplateMeta('does-not-exist').id, 'swiss-minimal');
+  assert.equal(getTemplateMeta().id, 'swiss-minimal');
+});
+
+test('redactText strips all major credential families and reports count', () => {
+  const jwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature123456789';
+  const input = [
+    'Authorization: Bearer abcdef1234567890.token-value',
+    'openai=' + FAKE_SK,
+    'proj=sk-proj-AbCdEf0123456789xyz',
+    'gh=ghp_' + 'a1'.repeat(18),
+    'pat=github_pat_' + 'B2'.repeat(20),
+    'gho=gho_' + 'c3'.repeat(18),
+    'aws=AKIAIOSFODNN7EXAMPLE',
+    'gcp=AIzaSyA-1234567890abcdefghijklmnopqrstuv',
+    'slack=xoxb-123456789012-abcdefghijkl',
+    'jwt=' + jwt,
+  ].join(' | ');
+  const result = redactText(input);
+  assert.ok(result.count >= 10, 'expected at least 10 redactions, got ' + result.count);
+  for (const secret of [FAKE_SK, 'ghp_', 'github_pat_', 'AKIAIOSFODNN7EXAMPLE', 'AIzaSyA', 'xoxb-123456', jwt, 'abcdef1234567890']) {
+    assert.ok(!result.text.includes(secret), 'leaked ' + secret);
+  }
+  assert.ok(result.text.includes('Bearer [REDACTED]'));
+});
+
+test('redactText handles key/value assignments and optional path & contact masking', () => {
+  const text = 'password="pa$$w0rd!" api_key: sk_live_9876543210abcd secret=superSecret99 empty_token=""';
+  const res = redactText(text);
+  assert.ok(!res.text.includes('pa$$w0rd!'));
+  assert.ok(!res.text.includes('sk_live_9876543210abcd'));
+  assert.ok(!res.text.includes('superSecret99'));
+
+  const paths = 'C:\\Users\\zhangsan\\proj\\a.js and /Users/lisi/code and /home/wangwu/x';
+  assert.equal(redactText(paths).text, paths, 'paths stay intact unless maskPaths is true');
+  const masked = redactText(paths, { maskPaths: true });
+  assert.ok(masked.text.includes('C:\\Users\\<user>\\proj\\a.js'));
+  assert.ok(masked.text.includes('/Users/<user>/code'));
+  assert.ok(masked.text.includes('/home/<user>/x'));
+  assert.ok(!masked.text.includes('zhangsan') && !masked.text.includes('lisi'));
+
+  const contact = '联系 test.user+tag@example.com 或 13812345678';
+  assert.equal(redactText(contact).text, contact);
+  const maskedContact = redactText(contact, { maskContacts: true });
+  assert.ok(!maskedContact.text.includes('test.user@example.com') && !maskedContact.text.includes('13812345678'));
+});
+
+test('parseWorkBuddyTranscript reads JSONL files, skips bad lines and aggregates stats', (t) => {
+  const dir = makeTempDir(t);
+  const file = path.join(dir, 'sess-123.jsonl');
+  const T0 = Date.UTC(2026, 11, 1, 8, 0, 0);
+  const records = [
+    { type: 'message', role: 'user', sessionId: 'sess-123', timestamp: T0, content: [{ type: 'text', text: '<system-reminder>ctx</system-reminder><user_query>第一问：怎么提速？</user_query>' }] },
+    { type: 'reasoning', timestamp: T0 + 1000, rawContent: [{ type: 'reasoning_text', text: '思考 A' }] },
+    { type: 'function_call', name: 'Read', call_id: 'tc1', arguments: '{"file_path":"a.js"}', timestamp: T0 + 2000, providerData: { model: 'demo-model' } },
+    { type: 'function_call_result', call_id: 'tc1', output: [{ text: 'file body' }], timestamp: T0 + 3000 },
+    { type: 'message', role: 'assistant', timestamp: T0 + 4000, message: { usage: { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 600 } }, content: [{ type: 'text', text: '结论：加索引。' }], turnFileChanges: ['a.js'] },
+  ];
+  const raw = records.map((r) => JSON.stringify(r)).join('\n') + '\n{broken json line\nnot json noise\n' + JSON.stringify(records[4]) + '\n';
+  fs.writeFileSync(file, '﻿' + raw, 'utf8');
+  const parsed = parseWorkBuddyTranscript(file);
+  assert.equal(parsed.sessionId, 'sess-123');
+  assert.equal(parsed.title, '第一问：怎么提速？');
+  assert.equal(parsed.model, 'demo-model');
+  assert.equal(parsed.parseErrors, 1, 'exact duplicate line is skipped by usage dedupe, bad json counted once');
+  assert.equal(parsed.turns.length, 2);
+  const [u, a] = parsed.turns;
+  assert.equal(u.role, 'user');
+  assert.equal(u.text, '第一问：怎么提速？');
+  assert.equal(a.role, 'assistant');
+  assert.equal(a.thinking, '思考 A');
+  assert.deepEqual(a.tools, [{ name: 'Read', argsPreview: '{"file_path":"a.js"}', status: 'success', outputPreview: 'file body' }]);
+  assert.deepEqual(a.filesChanged, ['a.js']);
+  assert.deepEqual(a.usage, { input: 1000, output: 200, cacheRead: 600 });
+  assert.equal(parsed.stats.inputTokens, 1000, 'duplicate identical usage line must not inflate totals');
+  assert.equal(parsed.stats.totalTokens, 1200);
+  assert.equal(parsed.stats.cacheReadTokens, 600);
+  assert.equal(parsed.stats.hitRate, 60);
+  assert.equal(parsed.startedAt, new Date(T0).toISOString());
+  assert.equal(parsed.endedAt, new Date(T0 + 4000).toISOString());
+});
+
+test('parseWorkBuddyTranscript handles Anthropic tool_use/tool_result blocks and error flags', () => {
+  const rows = [
+    { type: 'user', timestamp: 1760000000000, message: { role: 'user', content: [{ type: 'text', text: '跑测试' }] } },
+    { type: 'assistant', timestamp: 1760000001000, message: { role: 'assistant', model: 'claude-test', content: [
+      { type: 'thinking', thinking: '先看测试命令' },
+      { type: 'tool_use', id: 'tu1', name: 'Bash', input: { command: 'npm test' } },
+    ], usage: { input_tokens: 500, output_tokens: 50 } } },
+    { type: 'user', timestamp: 1760000002000, message: { role: 'user', content: [
+      { type: 'tool_result', tool_use_id: 'tu1', is_error: true, content: 'exit code 1' },
+    ] } },
+  ].map((r) => JSON.stringify(r)).join('\n');
+  const p = parseWorkBuddyTranscript(rows);
+  assert.equal(p.turns.length, 2, 'tool_result-only user row must not create empty user card');
+  assert.equal(p.turns[1].thinking, '先看测试命令');
+  assert.equal(p.turns[1].tools.length, 1);
+  assert.equal(p.turns[1].tools[0].status, 'error');
+  assert.equal(p.turns[1].tools[0].outputPreview, 'exit code 1');
+  assert.equal(p.stats.calls, 1);
+});
+
+test('exportSessionMarkdown supports options and redacts secrets by default', () => {
+  const parsed = sampleParsed();
+  const md = exportSessionMarkdown(parsed, { template: 'swiss-minimal', maskPaths: true });
+  assert.ok(md.startsWith('# SQLite 增量索引器性能优化实战'));
+  assert.ok(md.includes('<details>') && md.includes('<summary>思考过程</summary>'));
+  assert.ok(md.includes('```js') && md.includes('```sql'));
+  assert.ok(!md.includes(FAKE_SK));
+  assert.ok(md.includes('[REDACTED]'));
+  assert.ok(!md.includes('C:\\Users\\demo\\'));
+  assert.ok(md.includes('github.com/Ghost64847/WorkDaddy'));
+
+  const minimal = exportSessionMarkdown(parsed, { includeThinking: false, includeTools: false, brandPromo: false });
+  assert.ok(!minimal.includes('<summary>思考过程</summary>'));
+  assert.ok(!minimal.includes('<summary>工具调用'));
+  assert.ok(!minimal.includes('由 [WorkDaddy]('));
+
+  const unredacted = exportSessionMarkdown(parsed, { redact: false });
+  assert.ok(unredacted.includes(FAKE_SK));
+  assert.ok(exportSessionMarkdown(parsed).includes('C:\\Users\\demo\\'), 'maskPaths defaults off');
+});
+
+test('exportSessionHtml builds self-contained pages for all 4 templates with strict escaping', () => {
+  const base = sampleParsed();
+  const hostile = {
+    ...base,
+    title: '<script>alert("title")</script>',
+    model: 'model"onload="evil()',
+    sessionId: 'sid<>&"\'',
+    turns: base.turns.map((turn, idx) => idx === 0 ? {
+      ...turn,
+      text: [
+        '<img src=x onerror=alert(1)> **粗体** *斜体* `a*b_input_tokens` 与 input_tokens 和 cache_read_input_tokens',
+        '',
+        '[官网](https://example.com/?a=1&b=2) [坏链](javascript:alert(1)) [相对](docs/a.md)',
+        '',
+        '### 小标题',
+        '',
+        '> 引用 **加粗**',
+        '',
+        '- 甲',
+        '- 乙',
+        '',
+        '1. 第一',
+        '2. 第二',
+        '',
+        '| 列 A | 列 B |',
+        '|---|---|',
+        '| 1 | 2 |',
+        '',
+        '```html',
+        '<script>alert("</script>")</script>',
+        '```',
+      ].join('\n'),
+      thinking: 'think <script>bad()</script>',
+      tools: [{ name: 'Bash"<svg onload=1>', argsPreview: '{"cmd":"ls <a>"}', status: 'error', outputPreview: '<img src=x>' }],
+      filesChanged: ['C:\\evil"><script>.js'],
+    } : turn),
+  };
+
+  for (const tpl of EXPORT_TEMPLATES) {
+    const html = exportSessionHtml(hostile, { template: tpl.id, maskPaths: false });
+    assert.ok(html.startsWith('<!DOCTYPE html>'));
+    assert.ok(html.includes('class="wd-export wd-tpl-' + tpl.id + '"'));
+    assert.ok(html.includes(tpl.palette.bg));
+    assert.ok(html.includes('@media print') && html.includes('beforeprint'));
+    assert.ok(html.includes('data-wd-action="expand"') && html.includes('data-wd-action="collapse"'));
+    assert.ok(html.includes('https://github.com/Ghost64847/WorkDaddy'));
+    assert.ok(html.includes('<svg ') && html.includes('</html>'));
+
+    assert.ok(!/<script[^>]+\bsrc\s*=/i.test(html), 'no external scripts');
+    assert.ok(!/<link\b/i.test(html), 'no external stylesheets');
+    assert.ok(!/<img\b[^>]*\bsrc\s*=\s*["\']?(?!data:)/i.test(html), 'no external images');
+    assert.ok(!/@import\s|url\(\s*['"]?https?:|fonts\.googleapis/i.test(html), 'no remote CSS/font urls');
+
+    assert.ok(!html.includes('<script>alert("title")</script>'));
+    assert.ok(!html.includes('<img src=x onerror=alert(1)>'));
+    assert.ok(!html.includes('<svg onload=1>'));
+    assert.ok(!html.includes('href="javascript:') && !html.includes('href="docs/a.md'));
+    assert.ok(html.includes('href="https://example.com/?a=1&amp;b=2"'));
+    assert.ok(html.includes('rel="noopener noreferrer"'));
+    assert.ok(html.includes('<strong>粗体</strong>') && html.includes('<em>斜体</em>'));
+    assert.ok(html.includes('<code>a*b_input_tokens</code>'));
+    assert.ok(html.includes('input_tokens') && !html.includes('<em>tokens</em>'));
+    assert.ok(html.includes('<blockquote>') && html.includes('<ul>') && html.includes('<ol>') && html.includes('<table>'));
+    assert.ok(html.includes('<span class="wd-lang">html</span>') && html.includes('class="wd-copy-btn"'));
+    assert.ok(html.includes('&lt;script&gt;alert(&quot;&lt;/script&gt;&quot;)&lt;/script&gt;'));
+    assert.ok(html.includes('class="wd-fold wd-thinking-fold"') && html.includes('class="wd-fold wd-tools-fold"'));
+    assert.ok(html.includes('class="wd-tool-status is-error"'));
+  }
+});
+
+test('exportSessionHtml option toggles, fallback template and markdown rendering details', () => {
+  const parsed = sampleParsed();
+  const html = exportSessionHtml(parsed, { template: 'unknown-id', includeThinking: false, includeTools: false, brandPromo: false });
+  assert.ok(html.includes('wd-tpl-swiss-minimal'));
+  assert.ok(!html.includes('wd-thinking-fold') && !html.includes('wd-tools-fold'));
+  assert.ok(!html.includes('<footer class="wd-colophon">'));
+  assert.ok(!html.includes('class="wd-masthead"'));
+
+  const md = exportSessionMarkdown(parsed, { template: 'obsidian-editorial' });
+  assert.ok(md.includes('曜石刊物'));
+
+  const fenceTurn = { ...parsed.turns[1], text: '', tools: [{ name: 'Bash', argsPreview: '{}', status: 'success', outputPreview: '```\ninner ``` fence\n```' }] };
+  const fenceMd = exportSessionMarkdown({ ...parsed, turns: [fenceTurn] });
+  assert.ok(fenceMd.includes('````'), 'fence length expands when content has backticks');
+});
+
+test('exportSessionJson returns parseable redacted structure respecting options', () => {
+  const parsed = sampleParsed();
+  const jsonText = exportSessionJson(parsed, { maskPaths: true, includeThinking: false, includeTools: false });
+  const obj = JSON.parse(jsonText);
+  assert.equal(obj.title, 'SQLite 增量索引器性能优化实战');
+  assert.ok(Array.isArray(obj.turns) && obj.turns.length === parsed.turns.length);
+  assert.equal(obj.turns[1].thinking, '');
+  assert.deepEqual(obj.turns[1].tools, []);
+  assert.ok(!jsonText.includes(FAKE_SK));
+  assert.ok(jsonText.includes('[REDACTED]'));
+});
+
+test('render-export-previews CLI writes 4 non-empty redacted preview HTML files', (t) => {
+  const dir = makeTempDir(t);
+  const outDir = path.join(dir, 'previews');
+  execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'render-export-previews.js'), outDir], { encoding: 'utf8' });
+  for (const tpl of EXPORT_TEMPLATES) {
+    const file = path.join(outDir, tpl.id + '.html');
+    assert.ok(fs.existsSync(file));
+    const html = fs.readFileSync(file, 'utf8');
+    assert.ok(html.length > 15000, tpl.id + ' should be a full showcase document');
+    assert.ok(html.endsWith('</html>\n'));
+    assert.ok(!html.includes(FAKE_SK), tpl.id + ' leaked fake token');
+    assert.ok(html.includes('[REDACTED]'));
+    assert.ok(!html.includes('C:\\Users\\demo\\'), tpl.id + ' leaked local username');
+  }
+});

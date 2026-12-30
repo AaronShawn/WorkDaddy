@@ -10810,7 +10810,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           if (raw) {
             var p = JSON.parse(raw);
             if (p && typeof p === 'object') {
-              if (p.defaultTab === 'token' || p.defaultTab === 'credit' || p.defaultTab === 'live') def.defaultTab = p.defaultTab;
+              if (p.defaultTab === 'token' || p.defaultTab === 'credit' || p.defaultTab === 'live' || p.defaultTab === 'storage') def.defaultTab = p.defaultTab;
+              if (['obsidian-editorial', 'matcha-parchment', 'aurora-glass', 'swiss-minimal'].indexOf(p.exportTemplate) >= 0) def.exportTemplate = p.exportTemplate;
               if (typeof p.account === 'string') def.account = p.account;
               if (typeof p.includeSubagents === 'boolean') def.includeSubagents = p.includeSubagents;
               if (['day', 'week', 'month', 'year', 'cum'].indexOf(p.heatView) >= 0) def.heatView = p.heatView;
@@ -10837,9 +10838,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       mask.innerHTML = '<div class="wbs-modal wbs-token-stats-modal" role="dialog" aria-modal="true" aria-labelledby="wbs-token-stats-title">' +
         '<div class="wbs-usage-header"><div class="wbs-token-stats-head"><div class="wbs-modal-title" id="wbs-token-stats-title">用量统计</div>' +
         '<button class="wbs-icon-btn wbs-usage-refresh" type="button" data-usage-refresh title="刷新统计" aria-label="刷新统计">' + USAGE_REFRESH_ICON + '</button></div>' +
-        '<div class="wbs-usage-tabs"><button type="button"' + (startTab === 'credit' ? ' class="active"' : '') + ' data-usage-tab="credit">积分</button><button type="button"' + (startTab === 'token' ? ' class="active"' : '') + ' data-usage-tab="token">Token</button><button type="button"' + (startTab === 'live' ? ' class="active"' : '') + ' data-usage-tab="live">实时请求</button>' +
+        '<div class="wbs-usage-tabs"><button type="button"' + (startTab === 'credit' ? ' class="active"' : '') + ' data-usage-tab="credit">积分</button><button type="button"' + (startTab === 'token' ? ' class="active"' : '') + ' data-usage-tab="token">Token</button><button type="button"' + (startTab === 'live' ? ' class="active"' : '') + ' data-usage-tab="live">实时请求</button><button type="button"' + (startTab === 'storage' ? ' class="active"' : '') + ' data-usage-tab="storage">存储体检</button>' +
         '<button type="button" class="wbs-usage-set-default" data-usage-set-default title="下次打开用量统计时默认停留在此页签">' + (usagePrefs.defaultTab === startTab ? '已设为默认' : '设为默认') + '</button></div></div><div class="wbs-usage-scroll wbs-usage-dashboard">' +
         '<div data-usage-pane="live"' + (startTab === 'live' ? '' : ' hidden') + '><div class="wbs-live-pane" id="wbs-live-pane"></div></div>' +
+        '<div data-usage-pane="storage"' + (startTab === 'storage' ? '' : ' hidden') + '><div class="wbs-storage-pane" id="wbs-storage-pane"></div></div>' +
         '<div data-usage-pane="token"' + (startTab === 'token' ? '' : ' hidden') + '>' +
         '<div class="wbs-ctx-overview" id="wbs-ctx-overview"></div>' +
         '<div class="wbs-ctx-legacy-title">近期明细（1–90 天，原统计口径）</div>' +
@@ -10878,6 +10880,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var curTab = mask.querySelector('[data-usage-tab].active').getAttribute('data-usage-tab');
         if (curTab === 'credit') loadCredits();
         else if (curTab === 'live') loadLivePane();
+        else if (curTab === 'storage') loadStoragePane(true);
         else { api('/api/usage/reindex', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(function () {}); loadCtxOverview(true); load(true); }
       });
       mask.addEventListener('click', function (event) { event.stopPropagation(); if (event.target === mask) closeStats(); });
@@ -11061,8 +11064,115 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           if (tab === 'credit' && (changed || !creditLoaded)) loadCredits();
           if (tab === 'token') { loadCtxOverview(false); if (!hasStats && !tokenBusy) load(); }
           if (tab === 'live') loadLivePane();
+          if (tab === 'storage') loadStoragePane(false);
         });
       });
+      var storagePaneEl = mask.querySelector('#wbs-storage-pane');
+      var storageState = { loaded: false, loading: false, data: null };
+      function renderStoragePane() {
+        if (!storagePaneEl) return;
+        if (storageState.loading && !storageState.data) {
+          storagePaneEl.innerHTML = '<div class="wbs-token-stats-empty" style="padding:26px;text-align:center">正在只读扫描 projects/ 存储占用…</div>';
+          return;
+        }
+        var d = storageState.data;
+        if (!d || !d.ok) {
+          storagePaneEl.innerHTML = '<div class="wbs-token-stats-empty" style="padding:26px;text-align:center">暂未获取到存储体检数据，请点右上角刷新。</div>';
+          return;
+        }
+        var rec = d.reclaimable || {};
+        var catHtml = (d.categories || []).map(function (c) {
+          return '<div class="wbs-st-bar-row"><span>' + esc(c.label) + '</span><div class="wbs-st-bar-track"><i style="width:' + Math.max(1, c.pct) + '%"></i></div><b>' + esc(c.sizeLabel) + '</b><em>' + c.pct + '%</em></div>';
+        }).join('');
+        var ageHtml = (d.ageBuckets || []).map(function (a) {
+          return '<div class="wbs-st-bar-row"><span>' + esc(a.label) + '</span><div class="wbs-st-bar-track"><i style="width:' + Math.max(1, a.pct) + '%"></i></div><b>' + esc(a.sizeLabel) + '</b><em>' + a.pct + '%</em></div>';
+        }).join('');
+        var topHtml = (d.topSessions || []).slice(0, 20).map(function (s) {
+          var badge = s.recommend === 'delete_orphan' ? '<em class="wbs-st-tag is-danger">已删孤儿</em>'
+            : (s.recommend === 'archive' ? '<em class="wbs-st-tag is-warn">建议归档</em>' : '<em class="wbs-st-tag">活跃</em>');
+          return '<div class="wbs-st-row" title="' + escAttr(s.cwd || s.workspace) + '">' +
+            '<span class="wbs-st-title">' + badge + esc(s.title || s.sessionId.slice(0, 12)) + '</span>' +
+            '<span>' + s.ageDays + ' 天前</span>' +
+            '<b>' + esc(s.sizeLabel) + '</b>' +
+            '<em>' + s.pct + '%</em>' +
+            '<button type="button" class="wbs-st-exp" data-st-export="' + escAttr(s.sessionId) + '" title="按所选模板导出此会话为单文件 HTML">导出</button></div>';
+        }).join('');
+        var tplOpts = [['obsidian-editorial', '曜石刊物'], ['matcha-parchment', '护眼手账'], ['aurora-glass', '极光玻璃'], ['swiss-minimal', '瑞士极简']].map(function (it) {
+          return '<option value="' + it[0] + '"' + ((usagePrefs.exportTemplate || 'swiss-minimal') === it[0] ? ' selected' : '') + '>' + it[1] + '</option>';
+        }).join('');
+        storagePaneEl.innerHTML =
+          '<div class="wbs-ctx-hero-grid">' +
+            '<div class="wbs-ctx-card is-primary"><div class="wbs-ctx-card-head"><span>projects/ 总占用</span><em>只读体检</em></div><strong class="wbs-ctx-big">' + esc(d.totalSizeLabel || '0 B') + '</strong><div class="wbs-ctx-sub">' + fmtExact(d.totalFiles || 0) + ' 文件 · ' + fmtExact(d.totalSessions || 0) + ' 会话</div></div>' +
+            '<div class="wbs-ctx-card"><div class="wbs-ctx-card-head"><span>已删孤儿文件</span><em>可回收</em></div><strong>' + esc(rec.deletedOrphanLabel || '0 B') + '</strong><div class="wbs-ctx-sub">库中已删但盘上残留</div></div>' +
+            '<div class="wbs-ctx-card"><div class="wbs-ctx-card-head"><span>90 天以上旧记录</span><em>偏冷</em></div><strong>' + esc(rec.staleOver90dLabel || '0 B') + '</strong><div class="wbs-ctx-sub">建议定期归档</div></div>' +
+            '<div class="wbs-ctx-card"><div class="wbs-ctx-card-head"><span>超大会话 (≥10MB)</span><em>大户</em></div><strong>' + (rec.hugeCount || 0) + '</strong><div class="wbs-ctx-sub">可在「会话」页处理</div></div>' +
+          '</div>' +
+          '<div class="wbs-st-cols"><div class="wbs-ctx-model-box"><div class="wbs-token-stats-section-title">按类型分布</div>' + catHtml + '</div>' +
+          '<div class="wbs-ctx-model-box"><div class="wbs-token-stats-section-title">按时间分布</div>' + ageHtml + '</div></div>' +
+          '<div class="wbs-ctx-model-box"><div class="wbs-token-stats-section-title wbs-st-sec-head"><span>占用 Top 20 会话<small>纯只读体检，不自动删除任何文件</small></span><label class="wbs-ctx-scope"><span>导出模板</span><select data-st-template>' + tplOpts + '</select></label></div><div class="wbs-st-table">' + topHtml + '</div></div>';
+        var tplSel = storagePaneEl.querySelector('[data-st-template]');
+        if (tplSel) tplSel.addEventListener('change', function () { usagePrefs.exportTemplate = tplSel.value; saveUsagePrefs({ exportTemplate: tplSel.value }); });
+        storagePaneEl.querySelectorAll('[data-st-export]').forEach(function (btn) {
+          btn.addEventListener('click', function () { downloadSessionDoc(btn.getAttribute('data-st-export'), 'html', usagePrefs.exportTemplate || 'swiss-minimal'); });
+        });
+      }
+      function loadStoragePane(force) {
+        if (!storagePaneEl || !mask.isConnected) return;
+        if (storageState.loading || (storageState.loaded && !force)) { renderStoragePane(); return; }
+        storageState.loading = true;
+        renderStoragePane();
+        api('/api/sessions/storage-audit?hugeMb=10&staleDays=30&limit=30').then(function (d) {
+          if (!mask.isConnected) return;
+          storageState.data = d;
+          storageState.loaded = true;
+          storageState.loading = false;
+          renderStoragePane();
+        }).catch(function () {
+          if (!mask.isConnected) return;
+          storageState.loading = false;
+          renderStoragePane();
+        });
+      }
+      function downloadSessionDoc(sessionId, format, template) {
+        if (!sessionId) return;
+        var fmt = ['html', 'md', 'json'].indexOf(format) >= 0 ? format : 'html';
+        var tpl = template || usagePrefs.exportTemplate || 'swiss-minimal';
+        var qs = '?session=' + encodeURIComponent(sessionId) + '&format=' + fmt + '&template=' + encodeURIComponent(tpl) + '&redact=1&maskPaths=1&includeThinking=1&includeTools=1&brandPromo=1';
+        fetch(BASE + '/api/sessions/export-doc' + qs, { headers: typeof API_TOKEN !== 'undefined' && API_TOKEN ? { 'X-WorkDaddy-Token': API_TOKEN } : {} })
+          .then(function (res) { if (!res.ok) throw new Error('HTTP ' + res.status); return res.text(); })
+          .then(function (text) {
+            var mime = fmt === 'md' ? 'text/markdown' : (fmt === 'json' ? 'application/json' : 'text/html');
+            var blob = new Blob([text], { type: mime + ';charset=utf-8' });
+            var urlObj = URL.createObjectURL(blob);
+            var a = document.createElement('a');
+            a.href = urlObj;
+            a.download = 'workdaddy-session-' + sessionId.slice(0, 12) + '-' + tpl + '.' + fmt;
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(function () { a.remove(); URL.revokeObjectURL(urlObj); }, 500);
+          }).catch(function (err) {
+            if (typeof toast === 'function') toast('导出会话文档失败：' + (err.message || err), true, root);
+          });
+      }
+      function downloadUsageReport(format) {
+        var fmt = format === 'md' ? 'md' : 'html';
+        var theme = document.documentElement.getAttribute('data-wbs-theme-id') === 'eye-care' ? 'eye-care' : (document.documentElement.classList.contains('cb-dark') ? 'obsidian' : 'light');
+        var qs = '?format=' + fmt + '&theme=' + theme + '&redact=1&includeCost=' + (usagePrefs.showCost !== false ? '1' : '0') + '&includeSubagents=' + (ctxState.includeSubagents ? '1' : '0') + (ctxState.account ? '&account=' + encodeURIComponent(ctxState.account) : '');
+        fetch(BASE + '/api/usage/report' + qs, { headers: typeof API_TOKEN !== 'undefined' && API_TOKEN ? { 'X-WorkDaddy-Token': API_TOKEN } : {} })
+          .then(function (res) { if (!res.ok) throw new Error('HTTP ' + res.status); return res.text(); })
+          .then(function (text) {
+            var blob = new Blob([text], { type: fmt === 'md' ? 'text/markdown;charset=utf-8' : 'text/html;charset=utf-8' });
+            var urlObj = URL.createObjectURL(blob);
+            var a = document.createElement('a');
+            a.href = urlObj;
+            a.download = 'workdaddy-usage-report.' + fmt;
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(function () { a.remove(); URL.revokeObjectURL(urlObj); }, 500);
+          }).catch(function (err) {
+            if (typeof toast === 'function') toast('导出战报失败：' + (err.message || err), true, root);
+          });
+      }
       var livePaneEl = mask.querySelector('#wbs-live-pane');
       var liveState = { limit: 150, search: '', includeSubagents: true, loaded: false, requests: [], totalMatched: 0, runway: null };
       function fmtReqTime(ts) {
@@ -11406,6 +11516,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             '<label class="wbs-ctx-check"><input type="checkbox" data-ctx-subagents' + (ctxState.includeSubagents ? ' checked' : '') + '><span>包含子代理' + (subInfo.total ? ' (' + esc(formatTokenCount(subInfo.total)) + ')' : '') + '</span></label>' +
             ctxLine +
             '<span class="wbs-ctx-idx-status' + (idx.state === 'building' ? ' is-building' : '') + '" title="独立 SQLite 增量索引，不改动官方 workbuddy.db">' + esc(idxLabel) + '</span>' +
+            '<span class="wbs-ctx-report-btns"><button type="button" data-ctx-report="html" title="导出自包含 HTML 成就战报（默认脱敏）">导出战报 HTML</button><button type="button" data-ctx-report="md" title="导出 Markdown 用量战报">MD</button></span>' +
           '</div>' +
           costBannerHtml +
           '<div class="wbs-ctx-hero-grid">' +
@@ -11442,6 +11553,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (sel) sel.addEventListener('change', function () { ctxState.account = sel.value; saveUsagePrefs({ account: sel.value }); loadCtxOverview(false); });
         var subCb = ctxOverviewEl.querySelector('[data-ctx-subagents]');
         if (subCb) subCb.addEventListener('change', function () { ctxState.includeSubagents = subCb.checked; saveUsagePrefs({ includeSubagents: subCb.checked }); loadCtxOverview(false); });
+        ctxOverviewEl.querySelectorAll('[data-ctx-report]').forEach(function (btn) {
+          btn.addEventListener('click', function () { downloadUsageReport(btn.getAttribute('data-ctx-report')); });
+        });
         ctxOverviewEl.querySelectorAll('[data-ctx-view]').forEach(function (btn) {
           btn.addEventListener('click', function () { ctxState.view = btn.getAttribute('data-ctx-view'); saveUsagePrefs({ heatView: ctxState.view }); renderCtxOverview(); });
         });
@@ -11659,6 +11773,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var initActiveTab = mask.querySelector('[data-usage-tab].active').getAttribute('data-usage-tab');
       if (initActiveTab === 'credit') loadCredits();
       else if (initActiveTab === 'live') loadLivePane();
+      else if (initActiveTab === 'storage') loadStoragePane(false);
       else { loadCtxOverview(false); load(); }
     }
 
@@ -23812,6 +23927,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-live-row{display:grid;grid-template-columns:108px minmax(0,1.2fr) minmax(0,1fr) 62px 46px 56px 62px;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--wb-border-subtle,#eee);font-size:10.5px;color:var(--wb-color-text-secondary,#667085);cursor:pointer;transition:background .12s}.wbs-live-row:last-child{border-bottom:0}.wbs-live-row:hover:not(.is-head){background:var(--wb-bg-hover,rgba(0,0,0,.04))}.wbs-live-row.is-copied{background:color-mix(in srgb,var(--wbs-ctx-accent,#22a06b) 16%,transparent)}',
     '.wbs-live-row.is-head{cursor:default;background:var(--wb-bg-tertiary,#f4f5f7);font-weight:600;color:var(--wb-color-text-secondary,#667085)}.wbs-live-row span,.wbs-live-row b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wbs-live-row b{text-align:right;font-variant-numeric:tabular-nums;color:var(--wb-color-text-primary,#1f1f1f)}.wbs-live-row.is-head b{color:inherit}.wbs-live-time{font-variant-numeric:tabular-nums}',
     '.wbs-live-badge{display:inline-block;margin-right:4px;padding:0 4px;border-radius:4px;font-style:normal;font-size:9.5px;background:var(--wb-bg-tertiary,#e5e7eb);color:var(--wb-color-text-primary,#1f1f1f)}.wbs-live-badge.is-sub{background:color-mix(in srgb,var(--wbs-ctx-accent,#22a06b) 18%,transparent);color:var(--wbs-ctx-accent,#22a06b)}',
+    '.wbs-ctx-report-btns{display:inline-flex;gap:4px}.wbs-ctx-report-btns button{height:24px;padding:0 8px;border:1px solid var(--wb-border-default,#d0d5dd);border-radius:6px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;font-size:10.5px;cursor:pointer}.wbs-ctx-report-btns button:hover{border-color:var(--wbs-ctx-accent,#22a06b);color:var(--wbs-ctx-accent,#22a06b)}',
+    '.wbs-storage-pane{display:flex;flex-direction:column;gap:10px;margin:12px 0}',
+    '.wbs-st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}',
+    '.wbs-st-bar-row{display:grid;grid-template-columns:138px minmax(0,1fr) 68px 46px;gap:8px;align-items:center;min-height:24px;font-size:11px;color:var(--wb-color-text-secondary,#667085)}.wbs-st-bar-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--wb-color-text-primary,#1f1f1f)}.wbs-st-bar-row b,.wbs-st-bar-row em{text-align:right;font-style:normal;font-variant-numeric:tabular-nums}.wbs-st-bar-row b{color:var(--wb-color-text-primary,#1f1f1f)}',
+    '.wbs-st-bar-track{height:6px;border-radius:999px;background:var(--wb-bg-tertiary,#ebedf0);overflow:hidden}.wbs-st-bar-track>i{display:block;height:100%;border-radius:inherit;background:var(--wbs-ctx-accent,#22a06b)}',
+    '.wbs-st-table{display:flex;flex-direction:column;gap:2px}.wbs-st-row{display:grid;grid-template-columns:minmax(0,1fr) 68px 68px 46px 52px;gap:8px;align-items:center;min-height:26px;font-size:11px;color:var(--wb-color-text-secondary,#667085);border-bottom:1px solid var(--wb-border-subtle,#eee)}.wbs-st-row:last-child{border-bottom:0}.wbs-st-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--wb-color-text-primary,#1f1f1f)}.wbs-st-row b,.wbs-st-row em{text-align:right;font-style:normal;font-variant-numeric:tabular-nums}.wbs-st-row b{color:var(--wb-color-text-primary,#1f1f1f)}',
+    '.wbs-st-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.wbs-st-exp{height:22px;padding:0 7px;border:1px solid var(--wb-border-default,#d0d5dd);border-radius:5px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;font-size:10px;cursor:pointer}.wbs-st-exp:hover{border-color:var(--wbs-ctx-accent,#22a06b);color:var(--wbs-ctx-accent,#22a06b)}',
+    '.wbs-st-tag{display:inline-block;margin-right:5px;padding:1px 5px;border-radius:4px;font-style:normal;font-size:9.5px;background:var(--wb-bg-tertiary,#e5e7eb);color:var(--wb-color-text-secondary,#667085)}.wbs-st-tag.is-warn{background:rgba(217,119,6,.16);color:#b45309}.wbs-st-tag.is-danger{background:rgba(220,38,38,.16);color:#b91c1c}',
+    '@media(max-width:700px){.wbs-st-cols{grid-template-columns:1fr}}',
     '@media(max-width:760px){.wbs-ctx-heat-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.wbs-quota-cap-label{display:none}}',
     '.wbs-ctx-ring{display:block;transform:rotate(-90deg);flex-shrink:0}.wbs-ctx-ring-bg{fill:none;stroke:var(--wb-border-default,rgba(0,0,0,.14));stroke-width:2.2}.wbs-ctx-ring-fg{fill:none;stroke:var(--wbs-ctx-accent);stroke-width:2.2;stroke-linecap:round;transition:stroke-dashoffset .25s ease,stroke .2s}.wbs-ctx-ring-fg[data-level="warn"]{stroke:var(--wb-status-warning,#d97706)}.wbs-ctx-ring-fg[data-level="crit"]{stroke:var(--wb-status-error,#dc2626)}.wbs-ctx-ring-fg[data-level="none"]{stroke:var(--wb-icon-tertiary,#9aa0a6)}',
     '.wbs-ctx-cap-sep{opacity:.45;font-weight:400}.wbs-ctx-cap-total{color:var(--wb-color-text-primary,#1f1f1f)}.wbs-ctx-cap-dot{width:6px;height:6px;border-radius:50%;background:var(--wb-status-info,#0ea5e9);animation:wbs-ctx-pulse 1.2s ease-in-out infinite}.wbs-ctx-cap-dot[hidden]{display:none}@keyframes wbs-ctx-pulse{0%,100%{opacity:1}50%{opacity:.25}}',

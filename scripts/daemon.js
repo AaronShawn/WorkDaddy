@@ -730,6 +730,7 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         重复启动器行；仅 macOS 打包与启动器变化，无 daemon 侧逻辑变化。
 // 1.15.3：nebula 毛玻璃主题接管改进——壁纸按魔数校验格式、本地 HTTP 壁纸 URL 规避超长
 //         data URL 被 Chromium 丢弃，配合注入层自定义下拉与全页玻璃令牌统一可读性。
+//         同时修复昼夜自动切换开启时，同周期内关闭重开/重载 WorkBuddy 跳过重注入主题的问题。
 // 1.15.4：背景蒙版默认提升到 20%（参考 dsh-wallpaper-engine scrim 0.25），避免亮壁纸下
 //         玻璃与文字可读性不足；不改已保存的 mask.json 用户设置。
 // 1.15.5：侧栏模糊与主区背景模糊拆成两块独立可调（/api/sidebar-blur，默认 0 不模糊），
@@ -3637,6 +3638,7 @@ async function connectCdp() {
     ws.onclose = () => {
       cdp.connected = false;
       cdp.ws = null;
+      lastScheduledThemeKey = null;
       const aborted = rejectPendingCdpRequests('CDP 连接已断开');
       if (aborted) log(`[cdp] 连接断开，已中止 ${aborted} 个未完成请求`);
       if (pendingReloadInjection) settlePendingReloadInjection(pendingReloadInjection, false);
@@ -12592,7 +12594,7 @@ async function resolveScheduledThemeWithSystem(cfg) {
 function stopThemeSchedulePolling() {
   if (themeScheduleTimer) { clearInterval(themeScheduleTimer); themeScheduleTimer = null; themeScheduleTimerIntervalMs = 0; }
 }
-async function applyScheduledThemeTick(force = false) {
+async function applyScheduledThemeTick(force = false, options = {}) {
   const cfg = themeSchedule.read();
   if (!cfg.enabled) { stopThemeSchedulePolling(); return { enabled: false, applied: false }; }
   const transportReady = typeof themeTransportAvailable === 'function' ? themeTransportAvailable() : cdp.connected;
@@ -12607,7 +12609,7 @@ async function applyScheduledThemeTick(force = false) {
     themeScheduleOverridePeriod = null;
   }
   const key = target.mode + ':' + target.period + ':' + target.themeId;
-  if (!force && key === lastScheduledThemeKey) {
+  if (!force && !options.restore && key === lastScheduledThemeKey) {
     return { enabled: true, applied: false, unchanged: true, ...target };
   }
   if (force) themeScheduleOverridePeriod = null;
@@ -12678,7 +12680,13 @@ async function restoreSavedTheme() {
   const scheduleCfg = typeof themeSchedule !== 'undefined' ? themeSchedule.read() : { enabled: false };
   if (PROFILE.capabilities.nativeComposer) {
     if (scheduleCfg.enabled) {
-      await applyScheduledThemeTick(false);
+      const tick = await applyScheduledThemeTick(false, { restore: true });
+      if (tick && tick.overridden) {
+        const saved = readSavedThemeId();
+        if (saved === 'system' || saved === 'default' || saved === 'dark') {
+          await applyThemeByCdp(saved, { automatic: true, nativeOnly: true });
+        }
+      }
       startThemeSchedulePolling();
       return;
     }
@@ -12693,7 +12701,10 @@ async function restoreSavedTheme() {
     return;
   }
   if (scheduleCfg.enabled) {
-    await applyScheduledThemeTick(false);
+    const tick = await applyScheduledThemeTick(false, { restore: true });
+    if (tick && tick.overridden) {
+      await applyThemeByCdp(readSavedThemeId(), { automatic: true });
+    }
     startThemeSchedulePolling();
     return;
   }
@@ -17783,7 +17794,12 @@ function handleApi(req, res) {
               const sched = themeSchedule.read();
               if (sched.enabled) {
                 const resolvedNow = await resolveScheduledThemeWithSystem(sched);
-                themeScheduleOverridePeriod = resolvedNow.period;
+                if (id === resolvedNow.themeId) {
+                  themeScheduleOverridePeriod = null;
+                  lastScheduledThemeKey = resolvedNow.mode + ':' + resolvedNow.period + ':' + resolvedNow.themeId;
+                } else {
+                  themeScheduleOverridePeriod = resolvedNow.period;
+                }
               }
             }
           } catch (_) {}

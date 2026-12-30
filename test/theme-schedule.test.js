@@ -165,3 +165,73 @@ test('daemon and UI wire system, sun, and time schedule modes with i18n keys', (
   assert.match(inject, /id="wbs-theme-schedule-day-start"/);
   assert.match(inject, /id="wbs-theme-schedule-night-start"/);
 });
+
+test('restoreSavedTheme re-applies scheduled theme on reconnect/reload and respects manual overrides', async () => {
+  const vm = require('node:vm');
+  const daemon = fs.readFileSync(path.join(__dirname, '../scripts/daemon.js'), 'utf8');
+  const start = daemon.indexOf('let themeScheduleTimer = null;');
+  const end = daemon.indexOf('\n/**', daemon.indexOf('async function restoreSavedTheme()'));
+  assert.ok(start >= 0 && end > start, 'theme schedule daemon block not found');
+  const snippet = daemon.slice(start, end);
+
+  const applied = [];
+  let saved = 'eye-care';
+  let currentSys = 'default';
+  const cfg = { enabled: true, mode: 'system', dayTheme: 'eye-care', nightTheme: 'dark' };
+  const ctx = {
+    PROFILE: { capabilities: { theme: true, nativeComposer: false, themeTakeover: true } },
+    cdp: { connected: true },
+    DATA_DIR: '/test',
+    path,
+    fs: {
+      readFileSync: () => JSON.stringify({ id: saved }),
+      writeFileSync: (_, data) => { saved = JSON.parse(data).id; },
+    },
+    readSessionState: () => ({ themeTakeoverEnabled: true }),
+    getTheme: (id) => ['default', 'dark', 'eye-care', 'cyber-purple', 'nebula'].includes(id),
+    themeSchedule: { read: () => cfg },
+    resolveSystemTheme: async () => currentSys,
+    resolveScheduledTheme: (c, _now, s) => ({
+      mode: c.mode,
+      period: s === 'dark' ? 'night' : 'day',
+      themeId: s === 'dark' ? c.nightTheme : c.dayTheme,
+    }),
+    applyThemeByCdp: async (id) => { applied.push(id); return { ok: true, applied: true }; },
+    setInterval: () => ({ unref() {} }),
+    clearInterval: () => {},
+    log: () => {},
+  };
+  vm.createContext(ctx);
+  vm.runInContext(snippet, ctx);
+
+  // Initial restore applies eye-care and records the scheduled baseline.
+  await ctx.restoreSavedTheme();
+  assert.deepEqual(applied, ['eye-care']);
+  assert.equal(vm.runInContext('lastScheduledThemeKey', ctx), 'system:day:eye-care');
+
+  // Regular polling tick remains deduplicated.
+  const poll = await ctx.applyScheduledThemeTick(false);
+  assert.equal(poll.unchanged, true);
+  assert.deepEqual(applied, ['eye-care']);
+
+  // Reload/reconnect in the same period must still re-inject eye-care.
+  await ctx.restoreSavedTheme();
+  assert.deepEqual(applied, ['eye-care', 'eye-care']);
+
+  // Manual override to another theme in the same period is restored instead of overwritten.
+  saved = 'cyber-purple';
+  vm.runInContext("themeScheduleOverridePeriod = 'day'", ctx);
+  await ctx.restoreSavedTheme();
+  assert.deepEqual(applied, ['eye-care', 'eye-care', 'cyber-purple']);
+
+  // Transitioning to night clears the override and switches to dark.
+  currentSys = 'dark';
+  await ctx.applyScheduledThemeTick(false);
+  assert.deepEqual(applied, ['eye-care', 'eye-care', 'cyber-purple', 'dark']);
+  assert.equal(vm.runInContext('themeScheduleOverridePeriod', ctx), null);
+
+  // CDP disconnect clears lastScheduledThemeKey so subsequent ticks do not skip reinjection.
+  assert.match(daemon, /ws\.onclose\s*=\s*\(\)\s*=>\s*\{[\s\S]{0,200}lastScheduledThemeKey\s*=\s*null;/);
+  // Picking the scheduled target theme manually clears override instead of locking the period.
+  assert.match(daemon, /if \(id === resolvedNow\.themeId\)\s*\{\s*themeScheduleOverridePeriod = null;\s*lastScheduledThemeKey = /);
+});

@@ -429,6 +429,7 @@ esac
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$PACKAGE_APP/Contents/Info.plist"
 # LaunchServices must own the target app identity, rather than inheriting the shell launcher.
 python3 - "$PACKAGE_APP/Contents/MacOS/launcher" <<'PY'
+import re
 import sys
 from pathlib import Path
 p = Path(sys.argv[1])
@@ -439,7 +440,34 @@ if [ "$TARGET_APP_BUNDLE" = "$APP_BIN" ] || [ ! -d "$TARGET_APP_BUNDLE" ]; then
   notify "WorkDaddy" "WorkBuddy 应用路径无效，启动失败"
   exit 1
 fi
-OPEN_ARGS=(--args "--remote-debugging-port=$PORT")
+workbuddy_dev_cdp_required() {
+  case "$PROFILE" in
+    workbuddy-cn|workbuddy-ai) ;;
+    *) return 1 ;;
+  esac
+  local version major minor patch rest
+  [ -f "$TARGET_APP_BUNDLE/Contents/Info.plist" ] || return 1
+  version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$TARGET_APP_BUNDLE/Contents/Info.plist" 2>/dev/null || true)"
+  case "$version" in ''|*[!0-9.]*) return 1 ;; esac
+  IFS=. read -r major minor patch rest <<EOF
+$version
+EOF
+  [ -n "$major" ] && [ -n "$minor" ] && [ -n "$patch" ] || return 1
+  [ "$major" -gt 5 ] 2>/dev/null && return 0
+  [ "$major" -lt 5 ] 2>/dev/null && return 1
+  [ "$minor" -gt 14 ] 2>/dev/null && return 0
+  [ "$minor" -lt 14 ] 2>/dev/null && return 1
+  [ "$patch" -ge 1 ] 2>/dev/null
+}
+OPEN_ARGS=()
+if workbuddy_dev_cdp_required; then
+  case "$PROFILE" in
+    workbuddy-ai) DEV_AUTH_PATH="$HOME/.workbuddy-ai/auth/workbuddy-desktop-ai-dev.info" ;;
+    *) DEV_AUTH_PATH="$HOME/.workbuddy/auth/workbuddy-desktop-dev.info" ;;
+  esac
+  OPEN_ARGS+=(--env NODE_ENV=development --env "CODEBUDDY_AUTH_FILE_PATH=$DEV_AUTH_PATH")
+fi
+OPEN_ARGS+=(--args "--remote-debugging-port=$PORT")
 case "$PROFILE" in
   codebuddy-cn) OPEN_ARGS+=(--inspect=127.0.0.1:9244) ;;
   codebuddy-intl) OPEN_ARGS+=(--inspect=127.0.0.1:9245) ;;
@@ -450,11 +478,18 @@ if ! /usr/bin/open -a "$TARGET_APP_BUNDLE" "${OPEN_ARGS[@]}"; then
 fi'''
 if old in s:
     s = s.replace(old, new)
-elif new not in s:
-    # The brand rewrite above may have already changed the notify labels, so the
-    # exact `new` text no longer matches. Accept the LaunchServices block by shape.
-    import re
-    if not re.search(r'TARGET_APP_BUNDLE="\$\{APP_BIN%/Contents/MacOS/\*\}".*?/usr/bin/open -a "\$TARGET_APP_BUNDLE"', s, re.S):
+else:
+    # Reusable shells may already contain the LaunchServices block (possibly with
+    # rewritten notify labels). Replace it as a whole so older shells pick up the
+    # WorkBuddy 5.14.1+ development environment arguments too.
+    launch_block = re.compile(
+        r'TARGET_APP_BUNDLE="\$\{APP_BIN%/Contents/MacOS/\*\}".*?if ! /usr/bin/open -a "\$TARGET_APP_BUNDLE" "\$\{OPEN_ARGS\[@\]\}"; then\n.*?\n  exit 1\nfi',
+        re.S,
+    )
+    updated, count = launch_block.subn(lambda _m: new, s, count=1)
+    if count == 1:
+        s = updated
+    elif new not in s:
         raise SystemExit('macOS launcher 缺少应用启动锚点')
 p.write_text(s)
 PY

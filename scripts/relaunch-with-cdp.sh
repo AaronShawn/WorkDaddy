@@ -112,6 +112,33 @@ is_workbuddy_cdp() {
     *) curl -fsS --max-time 1 "http://127.0.0.1:$1/json/version" 2>/dev/null | grep -qiE 'WorkBuddy|CodeBuddy' ;;
   esac
 }
+# WorkBuddy 5.14.1+ 在非开发模式下会剥离 --remote-debugging-port 并改走需签名的
+# 127.0.0.1:43321 bootstrap；仅对 WorkBuddy 5.14.1+ 的 CN/AI 客户端开启开发模式（issue #47/#48）。
+workbuddy_dev_cdp_required() {
+  case "$PROFILE" in
+    workbuddy-cn|workbuddy-ai) ;;
+    *) return 1 ;;
+  esac
+  local bundle="${APP_BIN%/Contents/MacOS/*}" version major minor patch rest
+  [ -n "$APP_BIN" ] && [ "$bundle" != "$APP_BIN" ] && [ -f "$bundle/Contents/Info.plist" ] || return 1
+  version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$bundle/Contents/Info.plist" 2>/dev/null || true)"
+  case "$version" in ''|*[!0-9.]*) return 1 ;; esac
+  IFS=. read -r major minor patch rest <<EOF
+$version
+EOF
+  [ -n "$major" ] && [ -n "$minor" ] && [ -n "$patch" ] || return 1
+  [ "$major" -gt 5 ] 2>/dev/null && return 0
+  [ "$major" -lt 5 ] 2>/dev/null && return 1
+  [ "$minor" -gt 14 ] 2>/dev/null && return 0
+  [ "$minor" -lt 14 ] 2>/dev/null && return 1
+  [ "$patch" -ge 1 ] 2>/dev/null
+}
+workbuddy_dev_auth_path() {
+  case "$PROFILE" in
+    workbuddy-ai) printf '%s' "$HOME/.workbuddy-ai/auth/workbuddy-desktop-ai-dev.info" ;;
+    *) printf '%s' "$HOME/.workbuddy/auth/workbuddy-desktop-dev.info" ;;
+  esac
+}
 resolve_cdp_port() {
   local saved="" p
   if [ -f "$CDP_PORT_FILE" ]; then saved="$(sed -n 's/.*"port"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$CDP_PORT_FILE" | head -1)"; fi
@@ -270,8 +297,19 @@ restore_login() {
     exit 1
   fi
 
-  cp "$src" "$AUTH_FILE"
-  chmod 600 "$AUTH_FILE"
+  if workbuddy_dev_cdp_required; then
+    local dev_auth dev_name dev_ext
+    dev_auth="$(workbuddy_dev_auth_path)"
+    dev_name="$(basename "$dev_auth")"
+    dev_ext="$HOME/Library/Application Support/CodeBuddyExtension/Data/Public/auth/$dev_name"
+    mkdir -p "$(dirname "$dev_auth")" "$(dirname "$dev_ext")"
+    cp "$src" "$dev_auth"
+    cp "$src" "$dev_ext"
+    chmod 600 "$dev_auth" "$dev_ext"
+  else
+    cp "$src" "$AUTH_FILE"
+    chmod 600 "$AUTH_FILE"
+  fi
   echo "   已恢复账号 $uid 到登录文件"
 
   launch_plugin
@@ -329,7 +367,13 @@ launch_plugin() {
     codebuddy-cn) LAUNCH_ARGS+=(--inspect=127.0.0.1:9244) ;;
     codebuddy-intl) LAUNCH_ARGS+=(--inspect=127.0.0.1:9245) ;;
   esac
-  nohup "$APP_BIN" "${LAUNCH_ARGS[@]}" >/dev/null 2>&1 &
+  if workbuddy_dev_cdp_required; then
+    DEV_AUTH_PATH="$(workbuddy_dev_auth_path)"
+    mkdir -p "$(dirname "$DEV_AUTH_PATH")" 2>/dev/null || true
+    nohup env NODE_ENV=development CODEBUDDY_AUTH_FILE_PATH="$DEV_AUTH_PATH" "$APP_BIN" "${LAUNCH_ARGS[@]}" >/dev/null 2>&1 &
+  else
+    nohup "$APP_BIN" "${LAUNCH_ARGS[@]}" >/dev/null 2>&1 &
+  fi
   disown 2>/dev/null || true
 
   # ---------- 4. 验证 ----------

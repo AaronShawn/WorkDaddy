@@ -26,18 +26,47 @@ function isForeignConfigValue(value, profileId) {
   return base === '.workbuddy-ai' || base === 'workbuddy-ai' || base === 'workbuddyai';
 }
 
+// WorkBuddy 5.14.1+ macOS bundles record the client version in Info.plist; the
+// Windows versioned executable path is not present on this platform.
+function readMacBundleVersion(binary) {
+  const normalized = String(binary || '').trim().replace(/\\/g, '/');
+  if (!normalized) return '';
+  const match = /^(.*?\.app)(?:\/|$)/i.exec(normalized);
+  if (!match) return '';
+  try {
+    const plist = fs.readFileSync(path.join(match[1], 'Contents', 'Info.plist'), 'utf8');
+    const version = /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/.exec(plist);
+    return version && version[1] ? version[1].trim() : '';
+  } catch (_) {
+    return '';
+  }
+}
+
+function isWorkBuddyCdpEnvVersion(version) {
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:\.\d+)?$/.exec(String(version || '').trim());
+  if (!match) return false;
+  const [major, minor, patch] = match.slice(1).map(Number);
+  return major > 5 || (major === 5 && (minor > 14 || (minor === 14 && patch >= 1)));
+}
+
 // Use the binary being launched, since an update can leave profile.targetVersion stale.
 // null keeps legacy discovery. A regular and a CDP launch of the same
 // installation can have different authentication ids.
 function workBuddyAuthMode(profile, binary, cdpPort, platform = process.platform) {
-  if (platform !== 'win32' || profile.customTarget || !Object.hasOwn(UPDATE_ORIGINS, profile.id)) return null;
+  if (!profile || profile.customTarget || !Object.hasOwn(UPDATE_ORIGINS, profile.id)) return null;
+  const validPort = Number.isInteger(cdpPort) && cdpPort >= 1 && cdpPort <= 65535;
+  if (platform === 'darwin') {
+    if (!validPort) return null;
+    return isWorkBuddyCdpEnvVersion(readMacBundleVersion(binary || profile.appPath || ''));
+  }
+  if (platform !== 'win32') return null;
   const profileId = profile.id;
   const match = /[\\/]versions[\\/](\d+\.\d+\.\d+)(?:\.\d+)?[\\/]([^\\/]+)$/i.exec(binary);
   const exe = profileId === 'workbuddy-ai' ? 'workbuddyai-app.exe' : 'workbuddy-app.exe';
   if (!match || match[2].toLowerCase() !== exe) return null;
   const [major, minor, patch] = match[1].split('.').map(Number);
   if (major < 5 || (major === 5 && (minor < 14 || (minor === 14 && patch < 1)))) return null;
-  return Number.isInteger(cdpPort) && cdpPort >= 1 && cdpPort <= 65535;
+  return validPort;
 }
 
 function workBuddyAuthName(profile, development) {
@@ -47,7 +76,16 @@ function workBuddyAuthName(profile, development) {
 
 function getWorkBuddyLaunchEnv(profile, dataDir, platform = process.platform, env = process.env, { binary, cdpPort } = {}) {
   const childEnv = { ...env };
-  if (platform !== 'win32' || profile.customTarget || !Object.hasOwn(UPDATE_ORIGINS, profile.id)) return childEnv;
+  if (!profile || profile.customTarget || !Object.hasOwn(UPDATE_ORIGINS, profile.id)) return childEnv;
+  if (platform === 'darwin') {
+    if (!workBuddyAuthMode(profile, binary || profile.appPath || '', cdpPort, 'darwin')) return childEnv;
+    childEnv.NODE_ENV = 'development';
+    if (profile.authFile && profile.dataRoot) {
+      childEnv.CODEBUDDY_AUTH_FILE_PATH = path.join(profile.dataRoot, 'auth', workBuddyAuthName(profile, true));
+    }
+    return childEnv;
+  }
+  if (platform !== 'win32') return childEnv;
   if (!profile.dataRoot || !path.isAbsolute(profile.dataRoot) || !dataDir || !path.isAbsolute(dataDir)) {
     throw new Error('无法隔离 WorkBuddy 更新：客户端或 WorkDaddy 数据目录不是绝对路径');
   }

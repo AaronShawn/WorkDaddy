@@ -20462,7 +20462,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         (groups.join('') || '<div class="wbs-daily-popover-empty">' + wbsTranslateString('当前没有有效的模型限制记录', WBS_LANGUAGE) + '</div>');
     }
 
-    // 1.15.3: 所有本机账号的免费模型剩余额度（含未登录账号，官方 progress 按账号 token 返回）
+    // 所有本机账号的免费模型剩余额度（含未登录账号，官方 progress 按账号 token 返回）
     function freeQuotaModelsForAccount(account) {
       var byUid = state.freeQuotaByUid || {};
       var uid = account && account.uid ? String(account.uid) : '';

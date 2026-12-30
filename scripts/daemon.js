@@ -724,9 +724,10 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.15.2：修复 issue #39 macOS 国内版提示「未找到应用，启动失败」——打包脚本始终用最新
 //         客户端过滤规则整体替换壳内发现函数（排除 WorkBuddy Code*），并清理旧壳里累积的
 //         重复启动器行；仅 macOS 打包与启动器变化，无 daemon 侧逻辑变化。
+// 1.15.3：修复昼夜自动切换开启时，同周期内关闭重开/重载 WorkBuddy 跳过重注入主题的问题。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.15.2';
-const DAEMON_BUILD_ID = 'release-1.15.2-macos-cn-discovery-fix';
+const DAEMON_VERSION = '1.15.3';
+const DAEMON_BUILD_ID = 'release-1.15.3-theme-schedule-restore-fix';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -3601,6 +3602,7 @@ async function connectCdp() {
     ws.onclose = () => {
       cdp.connected = false;
       cdp.ws = null;
+      lastScheduledThemeKey = null;
       const aborted = rejectPendingCdpRequests('CDP 连接已断开');
       if (aborted) log(`[cdp] 连接断开，已中止 ${aborted} 个未完成请求`);
       if (pendingReloadInjection) settlePendingReloadInjection(pendingReloadInjection, false);
@@ -12511,7 +12513,7 @@ async function resolveScheduledThemeWithSystem(cfg) {
 function stopThemeSchedulePolling() {
   if (themeScheduleTimer) { clearInterval(themeScheduleTimer); themeScheduleTimer = null; themeScheduleTimerIntervalMs = 0; }
 }
-async function applyScheduledThemeTick(force = false) {
+async function applyScheduledThemeTick(force = false, options = {}) {
   const cfg = themeSchedule.read();
   if (!cfg.enabled) { stopThemeSchedulePolling(); return { enabled: false, applied: false }; }
   const transportReady = typeof themeTransportAvailable === 'function' ? themeTransportAvailable() : cdp.connected;
@@ -12526,7 +12528,7 @@ async function applyScheduledThemeTick(force = false) {
     themeScheduleOverridePeriod = null;
   }
   const key = target.mode + ':' + target.period + ':' + target.themeId;
-  if (!force && key === lastScheduledThemeKey) {
+  if (!force && !options.restore && key === lastScheduledThemeKey) {
     return { enabled: true, applied: false, unchanged: true, ...target };
   }
   if (force) themeScheduleOverridePeriod = null;
@@ -12576,7 +12578,13 @@ async function restoreSavedTheme() {
   const scheduleCfg = typeof themeSchedule !== 'undefined' ? themeSchedule.read() : { enabled: false };
   if (PROFILE.capabilities.nativeComposer) {
     if (scheduleCfg.enabled) {
-      await applyScheduledThemeTick(false);
+      const tick = await applyScheduledThemeTick(false, { restore: true });
+      if (tick && tick.overridden) {
+        const saved = readSavedThemeId();
+        if (saved === 'system' || saved === 'default' || saved === 'dark') {
+          await applyThemeByCdp(saved, { automatic: true, nativeOnly: true });
+        }
+      }
       startThemeSchedulePolling();
       return;
     }
@@ -12591,7 +12599,10 @@ async function restoreSavedTheme() {
     return;
   }
   if (scheduleCfg.enabled) {
-    await applyScheduledThemeTick(false);
+    const tick = await applyScheduledThemeTick(false, { restore: true });
+    if (tick && tick.overridden) {
+      await applyThemeByCdp(readSavedThemeId(), { automatic: true });
+    }
     startThemeSchedulePolling();
     return;
   }
@@ -17494,7 +17505,12 @@ function handleApi(req, res) {
               const sched = themeSchedule.read();
               if (sched.enabled) {
                 const resolvedNow = await resolveScheduledThemeWithSystem(sched);
-                themeScheduleOverridePeriod = resolvedNow.period;
+                if (id === resolvedNow.themeId) {
+                  themeScheduleOverridePeriod = null;
+                  lastScheduledThemeKey = resolvedNow.mode + ':' + resolvedNow.period + ':' + resolvedNow.themeId;
+                } else {
+                  themeScheduleOverridePeriod = resolvedNow.period;
+                }
               }
             }
           } catch (_) {}

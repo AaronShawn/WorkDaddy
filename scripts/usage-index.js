@@ -15,6 +15,8 @@ const { hitRate, localDayString, tokenTotal, sessionRoot, walkJsonlFiles } = req
 
 const MIN_SYNC_INTERVAL_MS = 15000;
 const AUTO_SYNC_INTERVAL_MS = 60000;
+const CONTEXT_CACHE_MS = 2000;
+const CONTEXT_CACHE_MAX = 64;
 
 function emptyBucket() {
   return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, uncachedInput: 0, total: 0, calls: 0, hitRate: 0, cacheOverInput: 0 };
@@ -83,6 +85,9 @@ function createUsageIndex(options = {}) {
   let worker = null;
   let workerResult = null;
   let readDb = null;
+  let officialDb = null;
+  let officialStmts = null;
+  const contextCache = new Map();
   let autoTimer = null;
   let stopped = false;
   let lastTriggerAt = 0;
@@ -493,20 +498,43 @@ function createUsageIndex(options = {}) {
     }
   }
 
+  function closeOfficialDb() {
+    officialStmts = null;
+    if (!officialDb) return;
+    try { officialDb.close(); } catch (_) {}
+    officialDb = null;
+  }
+
+  function openOfficialDb() {
+    if (!dbPath || !fs.existsSync(dbPath)) return null;
+    if (officialDb) return officialDb;
+    try {
+      officialDb = new DatabaseSync(dbPath, { readOnly: true });
+      officialDb.exec('PRAGMA busy_timeout = 1500;');
+      officialStmts = {
+        session: officialDb.prepare('SELECT context_window, title, custom_title FROM sessions WHERE id = ? LIMIT 1'),
+        usage: officialDb.prepare('SELECT used, size, updated_at FROM session_usage WHERE session_id = ? LIMIT 1'),
+      };
+      return officialDb;
+    } catch (_) {
+      closeOfficialDb();
+      return null;
+    }
+  }
+
   function getContext(sessionId) {
     const id = String(sessionId || '').trim();
     if (!id) return { available: false, sessionId: '', used: 0, size: 0, pct: null, contextWindow: 0, updatedAt: 0 };
-    if (!dbPath || !fs.existsSync(dbPath)) {
-      return { available: false, sessionId: id, used: 0, size: 0, pct: null, contextWindow: 0, updatedAt: 0 };
-    }
-    let db;
+    const cached = contextCache.get(id);
+    if (cached && Date.now() - cached.at < CONTEXT_CACHE_MS) return cached.data;
+    const unavailable = { available: false, sessionId: id, used: 0, size: 0, pct: null, contextWindow: 0, updatedAt: 0 };
+    const db = openOfficialDb();
+    if (!db) return unavailable;
     try {
-      db = new DatabaseSync(dbPath, { readOnly: true });
-      db.exec('PRAGMA busy_timeout = 1500;');
       let contextWindow = 0;
       let title = '';
       try {
-        const sRow = db.prepare('SELECT context_window, title, custom_title FROM sessions WHERE id = ? LIMIT 1').get(id);
+        const sRow = officialStmts.session.get(id);
         if (sRow) {
           contextWindow = Number(sRow.context_window) || 0;
           title = String(sRow.custom_title || sRow.title || '');
@@ -517,7 +545,7 @@ function createUsageIndex(options = {}) {
       let updatedAt = 0;
       let found = false;
       try {
-        const uRow = db.prepare('SELECT used, size, updated_at FROM session_usage WHERE session_id = ? LIMIT 1').get(id);
+        const uRow = officialStmts.usage.get(id);
         if (uRow) {
           used = Number(uRow.used) || 0;
           size = Number(uRow.size) || 0;
@@ -527,7 +555,7 @@ function createUsageIndex(options = {}) {
       } catch (_) {}
       const effectiveSize = size > 0 ? size : (contextWindow > 0 ? contextWindow : 0);
       const pct = effectiveSize > 0 ? Math.min(999, Math.round((used / effectiveSize) * 1000) / 10) : null;
-      return {
+      const result = {
         available: found || effectiveSize > 0,
         sessionId: id,
         title,
@@ -538,10 +566,12 @@ function createUsageIndex(options = {}) {
         pct,
         updatedAt,
       };
+      if (contextCache.size >= CONTEXT_CACHE_MAX) contextCache.clear();
+      contextCache.set(id, { at: Date.now(), data: result });
+      return result;
     } catch (_) {
-      return { available: false, sessionId: id, used: 0, size: 0, pct: null, contextWindow: 0, updatedAt: 0 };
-    } finally {
-      try { db && db.close(); } catch (_) {}
+      closeOfficialDb();
+      return unavailable;
     }
   }
 
@@ -553,6 +583,7 @@ function createUsageIndex(options = {}) {
       worker = null;
     }
     closeReadDb();
+    closeOfficialDb();
   }
 
   return {

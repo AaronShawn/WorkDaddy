@@ -16441,7 +16441,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var ctxSumTimer = setInterval(function () { refreshSumOnly(false); }, 20000);
       var ctxFastTimer = setInterval(function () {
         if (ctxLastSumData && ctxLastSumData.index && ctxLastSumData.index.state === 'building') refreshSumOnly(false);
-      }, 3000);
+      }, 5000);
       refreshCtxOnly(true);
       refreshSumOnly(true);
       registerDisposer(function () {

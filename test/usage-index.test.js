@@ -275,3 +275,34 @@ test('usage-index skips worker launch when inputs are unchanged', async () => {
     try { fs.rmSync(env.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch (_) {}
   }
 });
+
+test('usage-index caches session owners and refreshes them when workbuddy.db changes', async () => {
+  const env = makeTempEnv();
+  try {
+    const line = JSON.stringify({
+      timestamp: Date.now(),
+      model: 'owner-test',
+      message: { usage: { input_tokens: 300, output_tokens: 40 } },
+    });
+    fs.writeFileSync(path.join(env.projectsDir, 'sess-owner.jsonl'), line + '\n', 'utf8');
+    const index = createUsageIndex({ dataRoot: env.dataRoot, dbPath: env.dbPath, dataDir: env.dataDir });
+    try {
+      index.startSync({ bypassThrottle: true });
+      await waitForWorkerIdle(index);
+      assert.equal(index.getSummary({ includeSubagents: true }).allTime.total, 340);
+      assert.equal(index.getSummary({ account: 'uid-owner' }).allTime.total, 0);
+
+      const db = new DatabaseSync(env.dbPath);
+      db.prepare('INSERT INTO sessions(id, user_id, context_window, deleted_at) VALUES (?, ?, ?, NULL)').run('sess-owner', 'uid-owner', 1000000);
+      db.close();
+      assert.equal(index.startSync({ bypassThrottle: true }).started, true);
+      await waitForWorkerIdle(index);
+      assert.equal(index.getSummary({ account: 'uid-owner' }).allTime.total, 340);
+    } finally {
+      index.shutdown();
+    }
+  } finally {
+    await new Promise((r) => setTimeout(r, 80));
+    try { fs.rmSync(env.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch (_) {}
+  }
+});

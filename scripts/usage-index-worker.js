@@ -34,6 +34,8 @@ function initSchema(db) {
     PRAGMA synchronous = NORMAL;
     PRAGMA temp_store = MEMORY;
     PRAGMA busy_timeout = 5000;
+    PRAGMA cache_size = -16000;
+    PRAGMA mmap_size = 268435456;
 
     CREATE TABLE IF NOT EXISTS index_meta (
       key TEXT PRIMARY KEY,
@@ -106,6 +108,11 @@ function initSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_daily_day ON daily_usage(day);
     CREATE INDEX IF NOT EXISTS idx_daily_account ON daily_usage(account);
     CREATE INDEX IF NOT EXISTS idx_usage_keys_session ON usage_keys(session_id);
+
+    CREATE TABLE IF NOT EXISTS session_owners (
+      session_id TEXT PRIMARY KEY,
+      account TEXT NOT NULL
+    );
   `);
   // Seamless column migration for v1 indexes created before tail_hash / ref attribution were added.
   try { db.exec("ALTER TABLE indexed_files ADD COLUMN tail_hash TEXT NOT NULL DEFAULT ''"); } catch (_) {}
@@ -129,6 +136,46 @@ function computeOwnersFingerprint(owners) {
   for (const [id, uid] of owners.entries()) pairs.push(id + ':' + uid);
   pairs.sort();
   return owners.size + ':' + createHash('sha256').update(pairs.join('\n')).digest('hex').slice(0, 16);
+}
+
+function computeOwnersSourceSignature(dbPath, accountAliases) {
+  let stat = 'missing';
+  try {
+    const st = fs.statSync(dbPath);
+    stat = st.size + ':' + Math.round(st.mtimeMs);
+  } catch (_) {}
+  let aliasSig = '';
+  if (accountAliases && typeof accountAliases === 'object') {
+    const keys = Object.keys(accountAliases).sort();
+    const pairs = keys.map((key) => key + '=' + accountAliases[key]);
+    aliasSig = keys.length + ':' + createHash('sha256').update(pairs.join('\n')).digest('hex').slice(0, 16);
+  }
+  return createHash('sha256').update(stat + '|' + aliasSig).digest('hex').slice(0, 16);
+}
+
+function loadCachedSessionOwners(stmts) {
+  const owners = new Map();
+  try {
+    for (const row of stmts.sessionOwners.all()) {
+      const id = String(row.session_id || '').trim();
+      const uid = String(row.account || '').trim();
+      if (id && uid) owners.set(id, uid);
+    }
+  } catch (_) {}
+  return owners;
+}
+
+function saveSessionOwners(db, stmts, owners, sourceSig) {
+  db.exec('BEGIN');
+  try {
+    stmts.clearSessionOwners.run();
+    for (const [id, uid] of owners.entries()) stmts.insertSessionOwner.run(id, uid);
+    setMeta(stmts.setMeta, 'owners_source_fingerprint', sourceSig);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
 }
 
 function loadSessionOwners(dbPath, accountAliases) {
@@ -160,7 +207,11 @@ function createStatements(db) {
     getMeta: db.prepare('SELECT value FROM index_meta WHERE key = ?'),
     setMeta: db.prepare('INSERT INTO index_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'),
     getFile: db.prepare('SELECT * FROM indexed_files WHERE rel_path = ?'),
+    allFileRows: db.prepare('SELECT * FROM indexed_files'),
     allFiles: db.prepare('SELECT rel_path FROM indexed_files'),
+    sessionOwners: db.prepare('SELECT session_id, account FROM session_owners'),
+    clearSessionOwners: db.prepare('DELETE FROM session_owners'),
+    insertSessionOwner: db.prepare('INSERT INTO session_owners(session_id, account) VALUES (?, ?) ON CONFLICT(session_id) DO UPDATE SET account = excluded.account'),
     upsertFile: db.prepare(`
       INSERT INTO indexed_files(rel_path, session_id, is_subagent, parent_session_id, size, mtime_ms, offset, head_hash, tail_hash, parsed_lines, usage_rows, bad_json, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -203,6 +254,11 @@ function createStatements(db) {
       INSERT INTO usage_keys(call_key, digest, occurrence, session_id, parent_session_id, is_subagent, account, model, day, timestamp, input, output, cache_read, cache_write, cache_over_input, request_id)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `),
+    insertKeyIgnore: db.prepare(`
+      INSERT INTO usage_keys(call_key, digest, occurrence, session_id, parent_session_id, is_subagent, account, model, day, timestamp, input, output, cache_read, cache_write, cache_over_input, request_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(call_key) DO NOTHING
+    `),
     updateKeyOwner: db.prepare('UPDATE usage_keys SET account = ?, session_id = ?, parent_session_id = ? WHERE call_key = ?'),
     deleteKey: db.prepare('DELETE FROM usage_keys WHERE call_key = ?'),
     addDaily: db.prepare(`
@@ -224,22 +280,39 @@ function createStatements(db) {
   };
 }
 
-function adjustDaily(stmts, row, sign) {
-  stmts.addDaily.run(
-    row.day || '',
-    row.account || '',
-    row.model || '',
-    row.is_subagent ? 1 : 0,
-    sign * (Number(row.input) || 0),
-    sign * (Number(row.output) || 0),
-    sign * (Number(row.cache_read) || 0),
-    sign * (Number(row.cache_write) || 0),
-    sign,
-    sign * (row.cache_over_input ? 1 : 0)
-  );
+// Aggregate daily_usage deltas per transaction so a batch with many calls in the
+// same (day, account, model, is_subagent) bucket performs one upsert instead of one per call.
+function createDailyQueue() {
+  const deltas = new Map();
+  return {
+    add(row, sign) {
+      const day = row.day || '';
+      const account = row.account || '';
+      const model = row.model || '';
+      const isSubagent = row.is_subagent ? 1 : 0;
+      const key = day + '\u0001' + account + '\u0001' + model + '\u0001' + isSubagent;
+      let item = deltas.get(key);
+      if (!item) {
+        item = { day, account, model, isSubagent, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, calls: 0, cacheOverInput: 0 };
+        deltas.set(key, item);
+      }
+      item.input += sign * (Number(row.input) || 0);
+      item.output += sign * (Number(row.output) || 0);
+      item.cacheRead += sign * (Number(row.cache_read) || 0);
+      item.cacheWrite += sign * (Number(row.cache_write) || 0);
+      item.calls += sign;
+      item.cacheOverInput += sign * (row.cache_over_input ? 1 : 0);
+    },
+    flush(stmts) {
+      for (const item of deltas.values()) {
+        stmts.addDaily.run(item.day, item.account, item.model, item.isSubagent, item.input, item.output, item.cacheRead, item.cacheWrite, item.calls, item.cacheOverInput);
+      }
+      deltas.clear();
+    },
+  };
 }
 
-function removeFileContribution(stmts, relPath) {
+function removeFileContribution(stmts, relPath, dailyQueue) {
   const refs = stmts.getRefsByFile.all(relPath);
   if (refs.length) {
     stmts.deleteRefsByFile.run(relPath);
@@ -250,20 +323,20 @@ function removeFileContribution(stmts, relPath) {
         if (existing) {
           const survivor = stmts.bestSurvivingRef.get(ref.call_key);
           if (survivor && (survivor.account || '') !== (existing.account || '') && survivor.account) {
-            adjustDaily(stmts, existing, -1);
+            dailyQueue.add(existing, -1);
             stmts.updateKeyOwner.run(
               survivor.account || '',
               survivor.session_id || existing.session_id || '',
               survivor.parent_session_id || existing.parent_session_id || '',
               ref.call_key
             );
-            adjustDaily(stmts, { ...existing, account: survivor.account || '' }, 1);
+            dailyQueue.add({ ...existing, account: survivor.account || '' }, 1);
           }
         }
         continue;
       }
       if (existing) {
-        adjustDaily(stmts, existing, -1);
+        dailyQueue.add(existing, -1);
         stmts.deleteKey.run(ref.call_key);
       }
     }
@@ -368,42 +441,62 @@ function run() {
       DELETE FROM file_usage_refs;
       DELETE FROM usage_keys;
       DELETE FROM indexed_files;
+      DELETE FROM session_owners;
     `);
     setMeta(stmts.setMeta, 'version', INDEX_VERSION);
   }
 
   const root = sessionRoot(dataRoot);
-  const owners = loadSessionOwners(dbPath, accountAliases);
+  const ownerSourceSig = computeOwnersSourceSignature(dbPath, accountAliases);
+  const prevOwnerSourceRow = stmts.getMeta.get('owners_source_fingerprint');
+  const prevOwnerSourceSig = prevOwnerSourceRow ? String(prevOwnerSourceRow.value || '') : '';
+  let owners;
+  if (!forceRebuild && prevOwnerSourceSig && prevOwnerSourceSig === ownerSourceSig) {
+    owners = loadCachedSessionOwners(stmts);
+  } else {
+    owners = loadSessionOwners(dbPath, accountAliases);
+    saveSessionOwners(db, stmts, owners, ownerSourceSig);
+  }
   const ownersFingerprint = computeOwnersFingerprint(owners);
   const prevOwnersFingerprintRow = stmts.getMeta.get('owners_fingerprint');
   const prevOwnersFingerprint = prevOwnersFingerprintRow ? String(prevOwnersFingerprintRow.value || '') : '';
   const diskFiles = walkJsonlFiles(root, 50000);
-  // Process newest files first so recent/today totals appear immediately.
-  diskFiles.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  const indexedMap = new Map();
+  for (const row of stmts.allFileRows.all()) indexedMap.set(row.rel_path, row);
+
+  const presentSet = new Set();
+  const toProcess = [];
+  let skippedInitial = 0;
+  for (const item of diskFiles) {
+    const relPath = path.relative(root, item.path).split(path.sep).join('/');
+    presentSet.add(relPath);
+    const prev = indexedMap.get(relPath);
+    if (prev && prev.size === item.size && prev.mtime_ms === item.mtimeMs) {
+      skippedInitial++;
+      continue;
+    }
+    toProcess.push({ ...item, relPath, prev: prev || null });
+  }
+  // Process newest changed files first so recent/today totals appear immediately.
+  toProcess.sort((a, b) => b.mtimeMs - a.mtimeMs);
 
   const totalFiles = diskFiles.length;
   setMeta(stmts.setMeta, 'status', 'building');
   setMeta(stmts.setMeta, 'files_total', totalFiles);
-  setMeta(stmts.setMeta, 'files_done', 0);
+  setMeta(stmts.setMeta, 'files_done', skippedInitial);
   setMeta(stmts.setMeta, 'last_error', '');
 
-  post({ type: 'progress', filesDone: 0, filesTotal: totalFiles, status: 'building' });
-
-  const presentSet = new Set();
-  const toProcess = [];
-  for (const item of diskFiles) {
-    const relPath = path.relative(root, item.path).split(path.sep).join('/');
-    presentSet.add(relPath);
-    toProcess.push({ ...item, relPath });
-  }
+  post({ type: 'progress', filesDone: skippedInitial, filesTotal: totalFiles, status: 'building' });
 
   // Reconcile deleted files first (upstream deletion policy).
-  const existingRelPaths = stmts.allFiles.all().map((r) => r.rel_path);
+  const existingRelPaths = Array.from(indexedMap.keys());
   const deletedRelPaths = existingRelPaths.filter((p) => !presentSet.has(p));
   if (deletedRelPaths.length) {
+    const dailyQueue = createDailyQueue();
     db.exec('BEGIN');
     try {
-      for (const rel of deletedRelPaths) removeFileContribution(stmts, rel);
+      for (const rel of deletedRelPaths) removeFileContribution(stmts, rel, dailyQueue);
+      dailyQueue.flush(stmts);
       stmts.deleteEmptyDaily.run();
       db.exec('COMMIT');
     } catch (err) {
@@ -412,10 +505,10 @@ function run() {
     }
   }
 
-  let filesDone = 0;
+  let filesDone = skippedInitial;
   let parsedFiles = 0;
   let appendedFiles = 0;
-  let skippedFiles = 0;
+  let skippedFiles = skippedInitial;
   const now = Date.now();
 
   for (let i = 0; i < toProcess.length; i += COMMIT_BATCH_FILES) {
@@ -423,11 +516,7 @@ function run() {
     // Perform all file I/O and JSONL streaming outside the SQLite write transaction.
     const prepared = [];
     for (const file of batch) {
-      const prev = stmts.getFile.get(file.relPath);
-      if (prev && prev.size === file.size && prev.mtime_ms === file.mtimeMs) {
-        prepared.push({ skip: true });
-        continue;
-      }
+      const prev = file.prev;
 
       const sessionId = path.basename(file.path, '.jsonl');
       const sub = parseSubagentInfo(file.relPath);
@@ -480,27 +569,29 @@ function run() {
       });
     }
 
+    const dailyQueue = createDailyQueue();
     db.exec('BEGIN');
     try {
       for (const item of prepared) {
-        if (item.skip) {
-          skippedFiles++;
-          filesDone++;
-          continue;
-        }
         const { file, prev, canAppend, sessionId, sub, headHash, tailHash, baseParsed, baseUsage, baseBad, streamed } = item;
         if (canAppend) {
           appendedFiles++;
         } else {
-          if (prev) removeFileContribution(stmts, file.relPath);
+          if (prev) removeFileContribution(stmts, file.relPath, dailyQueue);
           parsedFiles++;
         }
 
         for (const call of streamed.calls) {
           const account = resolveAccount(owners, call.sessionId, call.parentSessionId, call.accountHint, accountAliases);
-          const existing = stmts.getKey.get(call.callKey);
-          if (!existing) {
-            const row = {
+          const inserted = stmts.insertKeyIgnore.run(
+            call.callKey, call.digest, call.occurrence,
+            call.sessionId, call.parentSessionId, call.isSubagent,
+            account, call.model, call.day, call.timestamp,
+            call.input, call.output, call.cacheRead, call.cacheWrite,
+            call.cacheOverInput, call.requestId
+          );
+          if (inserted && inserted.changes > 0) {
+            dailyQueue.add({
               day: call.day,
               account,
               model: call.model,
@@ -510,20 +601,15 @@ function run() {
               cache_read: call.cacheRead,
               cache_write: call.cacheWrite,
               cache_over_input: call.cacheOverInput,
-            };
-            stmts.insertKey.run(
-              call.callKey, call.digest, call.occurrence,
-              call.sessionId, call.parentSessionId, call.isSubagent,
-              account, call.model, call.day, call.timestamp,
-              call.input, call.output, call.cacheRead, call.cacheWrite,
-              call.cacheOverInput, call.requestId
-            );
-            adjustDaily(stmts, row, 1);
-          } else if (!existing.account && account) {
-            // Upgrade attribution when a synced copy links to a known session row.
-            adjustDaily(stmts, existing, -1);
-            stmts.updateKeyOwner.run(account, call.sessionId, call.parentSessionId, call.callKey);
-            adjustDaily(stmts, { ...existing, account }, 1);
+            }, 1);
+          } else {
+            const existing = stmts.getKey.get(call.callKey);
+            if (existing && !existing.account && account) {
+              // Upgrade attribution when a synced copy links to a known session row.
+              dailyQueue.add(existing, -1);
+              stmts.updateKeyOwner.run(account, call.sessionId, call.parentSessionId, call.callKey);
+              dailyQueue.add({ ...existing, account }, 1);
+            }
           }
           stmts.insertRef.run(file.relPath, call.callKey, call.digest, call.occurrence, account, call.sessionId, call.parentSessionId);
         }
@@ -535,6 +621,7 @@ function run() {
         );
         filesDone++;
       }
+      dailyQueue.flush(stmts);
       setMeta(stmts.setMeta, 'files_done', filesDone);
       db.exec('COMMIT');
     } catch (err) {
@@ -549,15 +636,17 @@ function run() {
   if (owners.size && (forceRebuild || ownersFingerprint !== prevOwnersFingerprint)) {
     const unowned = stmts.unknownOwnerKeys.all();
     if (unowned.length) {
+      const dailyQueue = createDailyQueue();
       db.exec('BEGIN');
       try {
         for (const row of unowned) {
           const acc = resolveAccount(owners, row.session_id, row.parent_session_id, '', accountAliases);
           if (!acc) continue;
-          adjustDaily(stmts, row, -1);
+          dailyQueue.add(row, -1);
           stmts.updateKeyOwner.run(acc, row.session_id, row.parent_session_id, row.call_key);
-          adjustDaily(stmts, { ...row, account: acc }, 1);
+          dailyQueue.add({ ...row, account: acc }, 1);
         }
+        dailyQueue.flush(stmts);
         stmts.deleteEmptyDaily.run();
         db.exec('COMMIT');
       } catch (err) {

@@ -235,3 +235,47 @@ test('restoreSavedTheme re-applies scheduled theme on reconnect/reload and respe
   // Picking the scheduled target theme manually clears override instead of locking the period.
   assert.match(daemon, /if \(id === resolvedNow\.themeId\)\s*\{\s*themeScheduleOverridePeriod = null;\s*lastScheduledThemeKey = /);
 });
+
+test('scheduled restore retries when the official dark theme is not ready yet', async () => {
+  const vm = require('node:vm');
+  const daemon = fs.readFileSync(path.join(__dirname, '../scripts/daemon.js'), 'utf8');
+  const start = daemon.indexOf('let themeScheduleTimer = null;');
+  const end = daemon.indexOf('\n/**', daemon.indexOf('async function restoreSavedTheme()'));
+  assert.ok(start >= 0 && end > start, 'theme schedule daemon block not found');
+  const snippet = daemon.slice(start, end);
+
+  const applied = [];
+  let attempts = 0;
+  let saved = 'eye-care';
+  const ctx = {
+    PROFILE: { capabilities: { theme: true, nativeComposer: false, themeTakeover: true } },
+    cdp: { connected: true },
+    DATA_DIR: '/test',
+    path,
+    fs: {
+      readFileSync: () => JSON.stringify({ id: saved }),
+      writeFileSync: (_, data) => { saved = JSON.parse(data).id; },
+    },
+    readSessionState: () => ({ themeTakeoverEnabled: true }),
+    getTheme: (id) => ['default', 'dark', 'eye-care', 'cyber-purple', 'nebula'].includes(id),
+    themeSchedule: { read: () => ({ enabled: true, mode: 'time', dayTheme: 'eye-care', nightTheme: 'dark', dayStart: '07:00', nightStart: '19:00' }) },
+    resolveSystemTheme: async () => 'default',
+    resolveScheduledTheme: (c) => ({ mode: c.mode, period: 'day', themeId: c.dayTheme }),
+    setTimeout: (fn) => { fn(); },
+    applyThemeByCdp: async (id) => {
+      attempts++;
+      if (attempts === 1) throw new Error('官方深色主题尚未就绪，请重试毛玻璃主题');
+      applied.push(id);
+      return { ok: true, applied: true };
+    },
+    setInterval: () => ({ unref() {} }),
+    clearInterval: () => {},
+    log: () => {},
+  };
+  vm.createContext(ctx);
+  vm.runInContext(snippet, ctx);
+
+  await ctx.restoreSavedTheme();
+  assert.equal(attempts, 2);
+  assert.deepEqual(applied, ['eye-care']);
+});

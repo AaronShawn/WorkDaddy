@@ -12613,7 +12613,10 @@ async function applyScheduledThemeTick(force = false, options = {}) {
     return { enabled: true, applied: false, unchanged: true, ...target };
   }
   if (force) themeScheduleOverridePeriod = null;
-  const info = await applyThemeByCdp(target.themeId, { automatic: true, schedulePoll: true, ...(nativeOnly ? { nativeOnly: true } : {}) });
+  const applyOptions = { automatic: true, schedulePoll: true, ...(nativeOnly ? { nativeOnly: true } : {}) };
+  const info = options.restore
+    ? await applyThemeByCdpWithNotReadyRetry(target.themeId, applyOptions)
+    : await applyThemeByCdp(target.themeId, applyOptions);
   if (info && info.cancelled) return { enabled: true, applied: false, cancelled: true, ...target };
   lastScheduledThemeKey = key;
   try {
@@ -12660,16 +12663,19 @@ function readSavedThemeId() {
 }
 
 /** 切号/页面刷新后官方深色渲染可能晚于 CDP 首次就绪检查，有限重试避免主题永久丢失 */
-async function applyThemeWithNotReadyRetry() {
+async function applyThemeByCdpWithNotReadyRetry(id, options) {
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
-      return await applyThemeByCdp(readSavedThemeId(), { automatic: true });
+      return await applyThemeByCdp(id, options);
     } catch (e) {
       const notReady = /官方深色主题尚未就绪/.test(String(e && e.message || ''));
       if (!notReady || attempt === 3) throw e;
       await new Promise((resolve) => setTimeout(resolve, 300));
     }
   }
+}
+async function applyThemeWithNotReadyRetry() {
+  return applyThemeByCdpWithNotReadyRetry(readSavedThemeId(), { automatic: true });
 }
 
 /** 恢复已保存的主题（CDP 连接/页面刷新后调用）：读取 current-theme.json 重新应用，保证深浅色在重启/刷新后仍生效 */

@@ -226,11 +226,49 @@ function auditSessionStorage(options = {}) {
 
   const allSessions = [...sessionAgg.values()].sort((a, b) => b.totalBytes - a.totalBytes);
   const hugeCount = allSessions.filter((s) => s.totalBytes >= hugeThresholdBytes).length;
-  const topSessions = allSessions.slice(0, topLimit).map((s) => ({
+
+  // Group identical cross-account synced copies so Top 20 never shows duplicate identical rows.
+  const dedupedSessions = [];
+  const dupMap = new Map();
+  let duplicateCopyBytes = 0;
+  let duplicateCopyCount = 0;
+  for (const s of allSessions) {
+    const cleanTitle = (s.title || '').trim();
+    const ageDays = Math.max(0, Math.round((nowMs - s.lastModifiedAt) / DAY_MS));
+    const sig = cleanTitle ? `${cleanTitle}|${s.mainBytes}|${s.subagentBytes}` : `${s.sessionId}`;
+    const existing = dupMap.get(sig);
+    if (existing) {
+      existing.copyCount += 1;
+      existing.copyIds.push(s.sessionId);
+      existing.combinedBytes += s.totalBytes;
+      duplicateCopyBytes += s.totalBytes;
+      duplicateCopyCount += 1;
+      if (s.deleted && !existing.hasDeletedCopy) existing.hasDeletedCopy = true;
+      if (!s.deleted && existing.deleted) {
+        // Prefer the active non-deleted sessionId as primary export target.
+        existing.sessionId = s.sessionId;
+        existing.deleted = false;
+      }
+    } else {
+      const entry = {
+        ...s,
+        ageDays,
+        copyCount: 1,
+        copyIds: [s.sessionId],
+        combinedBytes: s.totalBytes,
+        hasDeletedCopy: s.deleted,
+      };
+      dupMap.set(sig, entry);
+      dedupedSessions.push(entry);
+    }
+  }
+
+  const topSessions = dedupedSessions.slice(0, topLimit).map((s) => ({
     ...s,
     pct: totalBytes > 0 ? Math.round((s.totalBytes / totalBytes) * 1000) / 10 : 0,
+    combinedPct: totalBytes > 0 ? Math.round((s.combinedBytes / totalBytes) * 1000) / 10 : 0,
     sizeLabel: formatBytes(s.totalBytes),
-    ageDays: Math.max(0, Math.round((nowMs - s.lastModifiedAt) / DAY_MS)),
+    combinedSizeLabel: formatBytes(s.combinedBytes),
     isHuge: s.totalBytes >= hugeThresholdBytes,
     isStale: (nowMs - s.lastModifiedAt) / DAY_MS >= staleDays,
     recommend: s.deleted ? 'delete_orphan' : (s.totalBytes >= hugeThresholdBytes && (nowMs - s.lastModifiedAt) / DAY_MS >= staleDays ? 'archive' : 'keep'),
@@ -242,6 +280,7 @@ function auditSessionStorage(options = {}) {
     totalBytes,
     totalFiles: files.length,
     totalSessions: allSessions.length,
+    uniqueSessions: dedupedSessions.length,
     totalSizeLabel: formatBytes(totalBytes),
     categories,
     ageBuckets,
@@ -250,6 +289,9 @@ function auditSessionStorage(options = {}) {
     reclaimable: {
       deletedOrphanBytes,
       deletedOrphanLabel: formatBytes(deletedOrphanBytes),
+      duplicateCopyBytes,
+      duplicateCopyLabel: formatBytes(duplicateCopyBytes),
+      duplicateCopyCount,
       staleOver90dBytes,
       staleOver90dLabel: formatBytes(staleOver90dBytes),
       hugeCount,

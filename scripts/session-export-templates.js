@@ -35,10 +35,38 @@ const EXPORT_TEMPLATES = Object.freeze([
   }),
 ]);
 
+const PRINT_TEMPLATES = Object.freeze([
+  Object.freeze({
+    id: 'clean-print',
+    name: '简约印刷',
+    nameEn: 'Clean Print',
+    tagline: '纯白纸面、清晰墨色与细窄祖母绿强调线，为黑白或彩色打印节省每一滴墨水。',
+    palette: Object.freeze({ bg: '#ffffff', surface: '#ffffff', text: '#111827', accent: '#16a34a' }),
+    previewOrder: 1,
+  }),
+  Object.freeze({
+    id: 'matcha-print',
+    name: '护眼手账打印版',
+    nameEn: 'Matcha Print',
+    tagline: '保留抹茶手账的柔和绿意与纸面留白，在白纸上清爽呈现代码、引用与标题。',
+    palette: Object.freeze({ bg: '#ffffff', surface: '#ffffff', text: '#25331f', accent: '#3b6d11' }),
+    previewOrder: 2,
+  }),
+  Object.freeze({
+    id: 'academic',
+    name: '学术留白',
+    nameEn: 'Academic Serif',
+    tagline: '经典衬线字体、单色细线与规范题头表格，适合论文附录与正式档案。',
+    palette: Object.freeze({ bg: '#ffffff', surface: '#ffffff', text: '#111111', accent: '#222222' }),
+    previewOrder: 3,
+  }),
+]);
+
 const FALLBACK_TEMPLATE_ID = 'matcha-parchment';
 
 function getTemplateMeta(templateId) {
   const found = EXPORT_TEMPLATES.find((item) => item.id === templateId)
+    || PRINT_TEMPLATES.find((item) => item.id === templateId)
     || EXPORT_TEMPLATES.find((item) => item.id === FALLBACK_TEMPLATE_ID);
   return {
     id: found.id,
@@ -517,11 +545,190 @@ body.wd-tpl-swiss-minimal .wd-colophon { border-top: 4px solid #111111; padding-
 }
 `;
 
+const CLEAN_PRINT_CSS = `
+:root, body.wd-tpl-clean-print {
+  --wd-bg: #ffffff;
+  --wd-surface: #ffffff;
+  --wd-text: #111827;
+  --wd-accent: #16a34a;
+  --wd-muted: #4b5563;
+  --wd-border: #e5e7eb;
+  --wd-border-strong: #9ca3af;
+  --wd-accent-soft: #f0fdf4;
+  --wd-badge-bg: #f3f4f6;
+  --wd-badge-fg: #111827;
+  --wd-user-surface: #ffffff;
+  --wd-user-border: #e5e7eb;
+  --wd-quote-bg: #ffffff;
+  --wd-inline-code-bg: #f9fafb;
+  --wd-inline-code-fg: #111827;
+  --wd-fold-bg: #ffffff;
+  --wd-thinking-fg: #374151;
+  --wd-code-bg: #fafafa;
+  --wd-code-bar-bg: #ffffff;
+  --wd-code-border: #e5e7eb;
+  --wd-code-fg: #111827;
+  --wd-code-muted: #4b5563;
+  --wd-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --wd-font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --wd-font-index: "SFMono-Regular", Consolas, monospace;
+  --wd-radius: 6px;
+  --wd-radius-sm: 4px;
+  --wd-radius-xs: 4px;
+  --wd-max-width: 880px;
+  --wd-body-size: 14px;
+  --wd-line-height: 1.75;
+  --wd-title-size: 30px;
+  --wd-title-weight: 700;
+  --wd-turn-gap: 18px;
+  --wd-gutter-width: 42px;
+}
+body.wd-tpl-clean-print .wd-masthead { border-bottom: 1px solid #e5e7eb; padding-bottom: 16px; }
+body.wd-tpl-clean-print .wd-hero { border-left: 3px solid #16a34a; padding-left: 20px; }
+body.wd-tpl-clean-print .wd-title { color: #111827; }
+body.wd-tpl-clean-print .wd-stat { box-shadow: none; }
+body.wd-tpl-clean-print .wd-turn-body { box-shadow: none; border-left: 2px solid #16a34a; }
+body.wd-tpl-clean-print .wd-prose blockquote { border-radius: 0; border-left-color: #16a34a; background: transparent; }
+body.wd-tpl-clean-print .wd-colophon { border-top: 1px solid #e5e7eb; }
+@media print {
+  body.wd-tpl-clean-print .wd-hero { border-left: 3px solid #16a34a !important; background: #ffffff !important; }
+  body.wd-tpl-clean-print .wd-turn-body, body.wd-tpl-clean-print .wd-role-user .wd-turn-body { border-left: 2px solid #16a34a !important; border-top-color: #e5e7eb !important; border-right-color: #e5e7eb !important; border-bottom-color: #e5e7eb !important; }
+  body.wd-tpl-clean-print .wd-prose h2, body.wd-tpl-clean-print .wd-prose h3, body.wd-tpl-clean-print .wd-prose h4 { color: #111827 !important; }
+  body.wd-tpl-clean-print .wd-prose blockquote { background: #ffffff !important; border-left-color: #16a34a !important; }
+}
+`;
+
+const MATCHA_PRINT_CSS = `
+:root, body.wd-tpl-matcha-print {
+  --wd-bg: #ffffff;
+  --wd-surface: #ffffff;
+  --wd-text: #25331f;
+  --wd-accent: #3b6d11;
+  --wd-muted: #5c7050;
+  --wd-border: #d3dec9;
+  --wd-border-strong: #9fb68b;
+  --wd-accent-soft: #eef5e6;
+  --wd-badge-bg: #eef5e6;
+  --wd-badge-fg: #3b6d11;
+  --wd-user-surface: #ffffff;
+  --wd-user-border: #c9d6be;
+  --wd-quote-bg: #f3f7ee;
+  --wd-inline-code-bg: #f3f7ee;
+  --wd-inline-code-fg: #2d5715;
+  --wd-fold-bg: #ffffff;
+  --wd-thinking-fg: #3f5434;
+  --wd-code-bg: #f3f7ee;
+  --wd-code-bar-bg: #eaf2e2;
+  --wd-code-border: #c9d6be;
+  --wd-code-fg: #25331f;
+  --wd-code-muted: #4e673f;
+  --wd-font-sans: "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --wd-font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --wd-font-index: "Iowan Old Style", Georgia, serif;
+  --wd-index-color: #3b6d11;
+  --wd-radius: 10px;
+  --wd-radius-sm: 8px;
+  --wd-radius-xs: 6px;
+  --wd-card-shadow: none;
+  --wd-max-width: 900px;
+  --wd-body-size: 14.5px;
+  --wd-line-height: 1.82;
+  --wd-title-size: 31px;
+  --wd-turn-gap: 20px;
+  --wd-gutter-width: 46px;
+}
+body.wd-tpl-matcha-print { background: #ffffff; }
+body.wd-tpl-matcha-print .wd-masthead { border-bottom: 2px solid #3b6d11; padding-bottom: 16px; }
+body.wd-tpl-matcha-print .wd-title, body.wd-tpl-matcha-print .wd-prose h2, body.wd-tpl-matcha-print .wd-prose h3, body.wd-tpl-matcha-print .wd-prose h4 { color: #3b6d11; }
+body.wd-tpl-matcha-print .wd-turn-body { box-shadow: none; border-color: #d3dec9; }
+body.wd-tpl-matcha-print .wd-role-user .wd-turn-body { border-left: 3px solid #3b6d11; }
+body.wd-tpl-matcha-print .wd-role-assistant .wd-turn-body { border-top: 2px solid #3b6d11; }
+body.wd-tpl-matcha-print .wd-colophon { border-top: 1px solid #b7caa6; }
+@media print {
+  body.wd-tpl-matcha-print .wd-prose h2, body.wd-tpl-matcha-print .wd-prose h3, body.wd-tpl-matcha-print .wd-prose h4, body.wd-tpl-matcha-print .wd-eyebrow { color: #3b6d11 !important; }
+  body.wd-tpl-matcha-print .wd-title { color: #3b6d11 !important; }
+  body.wd-tpl-matcha-print .wd-prose blockquote { background: #f3f7ee !important; border-left-color: #3b6d11 !important; color: #25331f !important; }
+  body.wd-tpl-matcha-print .wd-code, body.wd-tpl-matcha-print .wd-code pre { background: #f3f7ee !important; border-color: #c9d6be !important; }
+  body.wd-tpl-matcha-print .wd-code-bar { background: #eaf2e2 !important; border-bottom-color: #c9d6be !important; }
+  body.wd-tpl-matcha-print .wd-prose code { background: #f3f7ee !important; color: #25331f !important; }
+  body.wd-tpl-matcha-print .wd-turn-body, body.wd-tpl-matcha-print .wd-role-user .wd-turn-body { border-color: #c9d6be !important; border-left-color: #3b6d11 !important; }
+}
+`;
+
+const ACADEMIC_CSS = `
+:root, body.wd-tpl-academic {
+  --wd-bg: #ffffff;
+  --wd-surface: #ffffff;
+  --wd-text: #111111;
+  --wd-accent: #222222;
+  --wd-muted: #4a4a4a;
+  --wd-border: #cfcfcf;
+  --wd-border-strong: #222222;
+  --wd-accent-soft: #f4f4f4;
+  --wd-badge-bg: #ffffff;
+  --wd-badge-fg: #111111;
+  --wd-user-surface: #ffffff;
+  --wd-user-border: #cfcfcf;
+  --wd-quote-bg: #ffffff;
+  --wd-inline-code-bg: #ffffff;
+  --wd-inline-code-fg: #111111;
+  --wd-fold-bg: #ffffff;
+  --wd-thinking-fg: #333333;
+  --wd-code-bg: #ffffff;
+  --wd-code-bar-bg: #ffffff;
+  --wd-code-border: #bdbdbd;
+  --wd-code-fg: #111111;
+  --wd-code-muted: #444444;
+  --wd-font-sans: "Iowan Old Style", "Palatino Linotype", Georgia, "Times New Roman", "Songti SC", "Noto Serif SC", "SimSun", serif;
+  --wd-font-serif: "Iowan Old Style", Georgia, "Times New Roman", "Songti SC", "Noto Serif SC", "SimSun", serif;
+  --wd-font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --wd-font-index: Georgia, "Times New Roman", serif;
+  --wd-index-color: #111111;
+  --wd-radius: 0px;
+  --wd-radius-sm: 0px;
+  --wd-radius-xs: 0px;
+  --wd-card-shadow: none;
+  --wd-max-width: 840px;
+  --wd-body-size: 14.5px;
+  --wd-line-height: 1.85;
+  --wd-title-size: 32px;
+  --wd-title-weight: 600;
+  --wd-title-tracking: 0;
+  --wd-turn-gap: 22px;
+  --wd-gutter-width: 48px;
+}
+body.wd-tpl-academic .wd-masthead { margin-top: 24px; border-top: 2px solid #111111; border-bottom: 1px solid #111111; padding-top: 14px; padding-bottom: 14px; }
+body.wd-tpl-academic .wd-title { font-family: var(--wd-font-serif); text-align: center; }
+body.wd-tpl-academic .wd-eyebrow { text-align: center; color: #444444; letter-spacing: 0.2em; }
+body.wd-tpl-academic .wd-hero { margin-top: 26px; border-top: 1px solid #111111; border-bottom: 1px solid #111111; padding: 20px 0 22px; }
+body.wd-tpl-academic .wd-tagline { margin-left: auto; margin-right: auto; text-align: center; }
+body.wd-tpl-academic .wd-meta-strip { justify-content: center; border-bottom: 1px solid #d4d4d4; padding-bottom: 14px; }
+body.wd-tpl-academic .wd-stats { border: 1px solid #222222; border-radius: 0; gap: 0; }
+body.wd-tpl-academic .wd-stat { border: 0; border-right: 1px solid #222222; border-radius: 0; background: #ffffff; padding: 10px 12px; }
+body.wd-tpl-academic .wd-stat:last-child { border-right: 0; }
+body.wd-tpl-academic .wd-stat-value { font-size: 17px; font-weight: 600; }
+body.wd-tpl-academic .wd-role-badge { border: 1px solid #333333; border-radius: 0; background: #ffffff; }
+body.wd-tpl-academic .wd-role-assistant .wd-role-badge { background: #ffffff; color: #111111; }
+body.wd-tpl-academic .wd-turn-body { box-shadow: none; padding: 20px 24px; }
+body.wd-tpl-academic .wd-prose blockquote { border-left: 2px solid #333333; border-radius: 0; background: #ffffff; font-style: italic; }
+body.wd-tpl-academic .wd-table-wrap { border-color: #222222; }
+body.wd-tpl-academic .wd-prose th { background: #ffffff; border-bottom: 1px solid #222222; }
+body.wd-tpl-academic .wd-colophon { border-top: 1px solid #111111; }
+@media print {
+  body.wd-tpl-academic .wd-hero, body.wd-tpl-academic .wd-masthead { background: #ffffff !important; border-color: #111111 !important; }
+  body.wd-tpl-academic .wd-stats, body.wd-tpl-academic .wd-stat, body.wd-tpl-academic .wd-prose blockquote { border-color: #333333 !important; background: #ffffff !important; }
+  body.wd-tpl-academic .wd-title, body.wd-tpl-academic .wd-prose h2, body.wd-tpl-academic .wd-prose h3 { color: #111111 !important; font-family: Georgia, "Times New Roman", "Songti SC", "SimSun", serif; }
+}
+`;
+
 const TEMPLATE_CSS = Object.freeze({
   'obsidian-editorial': OBSIDIAN_CSS,
   'matcha-parchment': MATCHA_CSS,
   'aurora-glass': AURORA_CSS,
   'swiss-minimal': SWISS_CSS,
+  'clean-print': CLEAN_PRINT_CSS,
+  'matcha-print': MATCHA_PRINT_CSS,
+  'academic': ACADEMIC_CSS,
 });
 
 function buildTemplateCss(templateId) {
@@ -563,6 +770,7 @@ function buildBrandLogoSvg(templateId, size) {
 
 module.exports = {
   EXPORT_TEMPLATES,
+  PRINT_TEMPLATES,
   getTemplateMeta,
   buildTemplateCss,
   buildBrandLogoSvg,

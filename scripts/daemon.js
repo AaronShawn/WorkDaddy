@@ -189,8 +189,11 @@ const { estimateBreakdownCost, formatMoney, computeSubscriptionRoi } = require('
 const { renderUsageReportHtml, renderUsageReportMarkdown } = require('./usage-report.js');
 const { summarizeRunway } = require('./quota-runway.js');
 const { auditSessionStorage } = require('./session-storage-audit.js');
-const { EXPORT_TEMPLATES, getTemplateMeta } = require('./session-export-templates.js');
+const { EXPORT_TEMPLATES, PRINT_TEMPLATES, getTemplateMeta } = require('./session-export-templates.js');
 const { parseWorkBuddyTranscript, exportSessionMarkdown, exportSessionHtml, exportSessionJson } = require('./session-export-doc.js');
+const { DOCX_TEMPLATES, buildSessionDocxBuffer } = require('./session-export-docx.js');
+const { findBrowserExecutable, renderHtmlToPdfFile } = require('./session-export-pdf.js');
+const { pickSaveFilePath } = require('./save-dialog.js');
 const { classifyCheckinResult, checkinEndpointsForToken } = require('./checkin-result.js');
 const {
   DAY_MS: TOKEN_REFRESH_DAY_MS,
@@ -15718,11 +15721,31 @@ function handleApi(req, res) {
     };
   }
 
+  function lookupOfficialSessionTitle(sessionId) {
+    if (!sessionId || !PROFILE.sessionDb || !fs.existsSync(PROFILE.sessionDb)) return '';
+    let db;
+    try {
+      const { DatabaseSync } = require('node:sqlite');
+      db = new DatabaseSync(PROFILE.sessionDb, { readOnly: true });
+      db.exec('PRAGMA busy_timeout = 1500;');
+      const row = db.prepare('SELECT title, custom_title FROM sessions WHERE id = ? LIMIT 1').get(sessionId);
+      return row ? String(row.custom_title || row.title || '').trim() : '';
+    } catch (_) {
+      return '';
+    } finally {
+      try { db && db.close(); } catch (_) {}
+    }
+  }
+
   function buildSessionDocResult(params) {
     const sid = String(params.session || '').trim();
     if (!/^[a-zA-Z0-9_-]{4,120}$/.test(sid)) return { error: '无效的会话 ID', status: 400 };
-    const format = ['html', 'md', 'json'].includes(params.format) ? params.format : 'html';
-    const template = getTemplateMeta(params.template || 'matcha-parchment').id;
+    const format = ['html', 'pdf', 'docx', 'md', 'json'].includes(params.format) ? params.format : 'html';
+    const isPrintFmt = format === 'pdf' || format === 'docx';
+    const rawTpl = params.template || (isPrintFmt ? 'clean-print' : 'matcha-parchment');
+    const template = isPrintFmt
+      ? (['clean-print', 'matcha-print', 'academic'].includes(rawTpl) ? rawTpl : 'clean-print')
+      : getTemplateMeta(rawTpl).id;
     const opts = {
       template,
       redact: params.redact !== '0' && params.redact !== false,
@@ -15747,22 +15770,29 @@ function handleApi(req, res) {
       }
     }
     if (!jsonlPath) return { error: '未找到对应会话 JSONL 文件', status: 404 };
-    const parsed = parseWorkBuddyTranscript(jsonlPath);
+    const officialTitle = String(params.title || '').trim() || lookupOfficialSessionTitle(sid);
+    const parsed = parseWorkBuddyTranscript(jsonlPath, officialTitle ? { title: officialTitle } : {});
     if (!parsed.sessionId) parsed.sessionId = sid;
-    const safeFile = sid.slice(0, 16) + '-' + template;
+    const titleSlug = String(parsed.title || sid.slice(0, 12))
+      .replace(/[<>:"/\\|?*\x00-\x1f\s]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 36) || sid.slice(0, 16);
+    const fileName = `workdaddy-${titleSlug}-${template}.${format}`;
+    if (format === 'docx') {
+      const buffer = buildSessionDocxBuffer(parsed, opts);
+      return { format, template, fileName, contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer, isBinary: true };
+    }
+    if (format === 'pdf') {
+      const html = exportSessionHtml(parsed, opts);
+      return { format, template, fileName, contentType: 'application/pdf', html, isPdf: true };
+    }
     const content = format === 'md'
       ? exportSessionMarkdown(parsed, opts)
       : (format === 'json' ? exportSessionJson(parsed, opts) : exportSessionHtml(parsed, opts));
     const contentType = format === 'md'
       ? 'text/markdown; charset=utf-8'
       : (format === 'json' ? 'application/json; charset=utf-8' : 'text/html; charset=utf-8');
-    return {
-      format,
-      template,
-      fileName: `workdaddy-session-${safeFile}.${format}`,
-      contentType,
-      content,
-    };
+    return { format, template, fileName, contentType, content };
   }
 
   if (req.method === 'GET' && p === '/api/usage/report') {
@@ -15772,22 +15802,46 @@ function handleApi(req, res) {
   }
 
   if (req.method === 'POST' && p === '/api/usage/report/save') {
-    return readBody(req).then((body) => {
-      const out = buildUsageReportResult(body || {});
-      const savedPath = saveExportedFile(out.fileName, out.content);
-      if (!(body && body.reveal === false)) revealExportedFile(savedPath);
-      return json(res, 200, { ok: true, file: savedPath, fileName: path.basename(savedPath), bytes: Buffer.byteLength(out.content, 'utf8') });
+    return readBody(req).then(async (body) => {
+      const params = body || {};
+      const out = buildUsageReportResult(params);
+      let targetPath = '';
+      if (params.askPath) {
+        targetPath = await pickSaveFilePath({ defaultName: out.fileName, format: out.format, title: '保存 WorkDaddy 用量战报' });
+        if (!targetPath) return json(res, 200, { ok: false, canceled: true });
+        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+        fs.writeFileSync(targetPath, out.content, 'utf8');
+      } else {
+        targetPath = saveExportedFile(out.fileName, out.content);
+      }
+      if (params.reveal !== false) revealExportedFile(targetPath);
+      return json(res, 200, { ok: true, file: targetPath, fileName: path.basename(targetPath), bytes: Buffer.byteLength(out.content, 'utf8') });
     }).catch((error) => json(res, 500, { ok: false, error: (error && error.message) || '保存战报失败' }));
   }
 
   if (req.method === 'GET' && p === '/api/sessions/export-templates') {
-    return json(res, 200, { ok: true, templates: EXPORT_TEMPLATES, defaultTemplate: 'matcha-parchment' });
+    return json(res, 200, {
+      ok: true,
+      templates: EXPORT_TEMPLATES,
+      printTemplates: PRINT_TEMPLATES,
+      docxTemplates: DOCX_TEMPLATES,
+      defaultTemplate: 'matcha-parchment',
+      defaultPrintTemplate: 'clean-print',
+      pdfAvailable: !!findBrowserExecutable(),
+    });
   }
 
   if (req.method === 'GET' && p === '/api/sessions/export-doc') {
     try {
       const out = buildSessionDocResult(Object.fromEntries(url.searchParams.entries()));
       if (out.error) return json(res, out.status || 400, { ok: false, error: out.error });
+      if (out.isBinary) {
+        res.writeHead(200, { 'Content-Type': out.contentType, 'Content-Disposition': `attachment; filename="${out.fileName}"` });
+        return res.end(out.buffer);
+      }
+      if (out.isPdf) {
+        return json(res, 400, { ok: false, error: 'PDF 导出请使用 POST /api/sessions/export-doc/save' });
+      }
       res.writeHead(200, { 'Content-Type': out.contentType, 'Content-Disposition': `attachment; filename="${out.fileName}"` });
       return res.end(out.content);
     } catch (error) {
@@ -15796,12 +15850,34 @@ function handleApi(req, res) {
   }
 
   if (req.method === 'POST' && p === '/api/sessions/export-doc/save') {
-    return readBody(req).then((body) => {
-      const out = buildSessionDocResult(body || {});
+    return readBody(req).then(async (body) => {
+      const params = body || {};
+      const out = buildSessionDocResult(params);
       if (out.error) return json(res, out.status || 400, { ok: false, error: out.error });
-      const savedPath = saveExportedFile(out.fileName, out.content);
-      if (!(body && body.reveal === false)) revealExportedFile(savedPath);
-      return json(res, 200, { ok: true, file: savedPath, fileName: path.basename(savedPath), template: out.template, bytes: Buffer.byteLength(out.content, 'utf8') });
+      let targetPath = '';
+      if (params.askPath) {
+        targetPath = await pickSaveFilePath({ defaultName: out.fileName, format: out.format, title: 'WorkDaddy 快速导出 — 选择保存位置' });
+        if (!targetPath) return json(res, 200, { ok: false, canceled: true });
+        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+      } else {
+        const os = require('node:os');
+        const outDir = path.join(os.homedir(), 'Downloads', 'WorkDaddy');
+        fs.mkdirSync(outDir, { recursive: true });
+        targetPath = path.join(outDir, out.fileName.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_'));
+      }
+      let bytes = 0;
+      if (out.isPdf) {
+        const pdfRes = await renderHtmlToPdfFile(out.html, targetPath);
+        bytes = pdfRes.bytes;
+      } else if (out.isBinary) {
+        fs.writeFileSync(targetPath, out.buffer);
+        bytes = out.buffer.length;
+      } else {
+        fs.writeFileSync(targetPath, out.content, 'utf8');
+        bytes = Buffer.byteLength(out.content, 'utf8');
+      }
+      if (params.reveal !== false) revealExportedFile(targetPath);
+      return json(res, 200, { ok: true, file: targetPath, fileName: path.basename(targetPath), template: out.template, format: out.format, bytes });
     }).catch((error) => json(res, 500, { ok: false, error: (error && error.message) || '导出会话文档失败' }));
   }
 

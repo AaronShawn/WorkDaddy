@@ -107,8 +107,8 @@ function formatTimestamp(isoOrMs) {
   if (!Number.isFinite(ms) || !ms) return '';
   const d = new Date(ms);
   const pad = (n) => String(n).padStart(2, '0');
-  return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate())
-    + ' ' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ':' + pad(d.getUTCSeconds()) + ' UTC';
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+    + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
 }
 
 function numberField(source, fields) {
@@ -209,21 +209,164 @@ function extractThinkingText(record) {
   return pieces.join('\n\n').trim();
 }
 
-function cleanUserText(raw) {
-  const text = String(raw || '');
-  const queryMatches = [];
-  const re = /<user_query>([\s\S]*?)<\/user_query>/gi;
-  let match;
-  while ((match = re.exec(text)) !== null) {
-    if (match[1].trim()) queryMatches.push(match[1].trim());
+const STRIP_BLOCK_TAGS = [
+  'system-reminder',
+  'cb_summary',
+  'conversation_history_summary',
+  'memory_and_skills_reminder',
+  'project_context',
+  'project_layout',
+  'user_info',
+  'identity_context',
+  'product_identity',
+  'tone_and_style',
+  'user_custom_instructions',
+  'connector-status',
+  'current_time',
+  'craft_mode',
+  'attached_files',
+  'user_references',
+  'manually_attached_skills',
+  'previous_user_message',
+  'previous_assistant_message',
+  'previous_tool_call',
+  'additional_data',
+  'task-notification',
+];
+
+const KNOWN_PROTOCOL_TAGS = Array.from(new Set([
+  ...STRIP_BLOCK_TAGS,
+  'teammate-message',
+  'user_query',
+]));
+const STRIP_BLOCK_RE = new RegExp(
+  '<(' + STRIP_BLOCK_TAGS.join('|') + ')\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>',
+  'gi'
+);
+const KNOWN_TAG_ORPHAN_RE = new RegExp(
+  '</?(?:' + KNOWN_PROTOCOL_TAGS.join('|') + ')\\b[^>\\r\\n]*>',
+  'gi'
+);
+const KNOWN_TAG_TRUNCATED_RE = new RegExp(
+  '</?(?:' + KNOWN_PROTOCOL_TAGS.join('|') + ')\\b[^>\\r\\n]*(?=\\r?$)',
+  'gm'
+);
+
+function protectCodeSegments(text) {
+  const stash = [];
+  const keep = (value) => {
+    stash.push(value);
+    return '\u0000WDCODE' + (stash.length - 1) + '\u0000';
+  };
+  const lines = String(text == null ? '' : text).replace(/\r\n?/g, '\n').split('\n');
+  const outsideFences = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const open = lines[i].match(/^[ \t]{0,3}(`{3,}|~{3,})/);
+    if (!open) {
+      outsideFences.push(lines[i]);
+      continue;
+    }
+    const marker = open[1];
+    const chClass = marker.charAt(0) === '`' ? '`' : '~';
+    const closeRe = new RegExp('^[ \\t]{0,3}' + chClass + '{' + marker.length + ',}[ \\t]*$');
+    const block = [lines[i]];
+    for (i += 1; i < lines.length; i += 1) {
+      block.push(lines[i]);
+      if (closeRe.test(lines[i])) break;
+    }
+    outsideFences.push(keep(block.join('\n')));
   }
-  let cleaned = queryMatches.length ? queryMatches.join('\n\n') : text;
-  cleaned = cleaned
-    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, '')
-    .replace(/<additional_data>[\s\S]*?<\/additional_data>/gi, '')
-    .replace(/<task-notification>[\s\S]*?<\/task-notification>/gi, '')
+  const outsideInline = outsideFences.join('\n')
+    .replace(/(?<!`)(`+)([\s\S]*?)\1(?!`)/g, (match) => keep(match));
+  return {
+    text: outsideInline,
+    restore(value) {
+      return value.replace(/\u0000WDCODE(\d+)\u0000/g, (match, idx) => (
+        stash[Number(idx)] !== undefined ? stash[Number(idx)] : match
+      ));
+    },
+  };
+}
+
+function decodeXmlAttribute(value) {
+  return String(value || '')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&');
+}
+
+function readXmlAttribute(attrs, name) {
+  const source = String(attrs || '');
+  const re = new RegExp('\\b' + name + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s>]+))', 'i');
+  const match = source.match(re);
+  if (match) {
+    const value = match[1] !== undefined ? match[1] : match[2] !== undefined ? match[2] : match[3];
+    return decodeXmlAttribute(value).trim().replace(/^["']/, '');
+  }
+  const openQuote = source.match(new RegExp('\\b' + name + '\\s*=\\s*["\']([^\\r\\n]*)$', 'i'));
+  return openQuote ? decodeXmlAttribute(openQuote[1]).trim() : '';
+}
+
+function formatTeammateCallout(attrs, body) {
+  const id = readXmlAttribute(attrs, 'teammate_id').replace(/[<>]/g, '');
+  const summary = readXmlAttribute(attrs, 'summary').replace(/\s+/g, ' ');
+  const label = id ? '子代理消息（' + id + '）' : '子代理消息';
+  const head = '> **' + label + '**' + (summary ? '：' + summary : '');
+  const cleanBody = body ? sanitizeTranscriptText(body) : '';
+  return head + (cleanBody ? '\n\n' + cleanBody : '');
+}
+
+function sanitizeTranscriptText(text) {
+  const protectedCode = protectCodeSegments(text);
+  let out = protectedCode.text;
+  for (let pass = 0; pass < 2; pass += 1) {
+    out = out.replace(STRIP_BLOCK_RE, '');
+  }
+  out = out.replace(/<teammate-message\b([^>]*)>([\s\S]*?)<\/teammate-message\s*>/gi, (m, attrs, body) => (
+    '\n\n' + formatTeammateCallout(attrs, body) + '\n\n'
+  ));
+  out = out.replace(/<teammate-message\b([^>\r\n]*)>/gi, (m, attrs) => (
+    formatTeammateCallout(attrs, '') + '\n\n'
+  ));
+  out = out.replace(/<teammate-message\b([^>\r\n]*)(?=\r?$)/gm, (m, attrs) => (
+    formatTeammateCallout(attrs, '')
+  ));
+  out = out.replace(/<\/?user_query\b[^>\r\n]*>/gi, '');
+  out = out.replace(KNOWN_TAG_ORPHAN_RE, '');
+  out = out.replace(KNOWN_TAG_TRUNCATED_RE, '');
+  out = out
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
-  return cleaned;
+  return protectedCode.restore(out).trim();
+}
+
+function cleanUserText(raw) {
+  return sanitizeTranscriptText(raw);
+}
+
+function cleanTitleValue(value, maxLength, stripMarkdownPrefix) {
+  if (value == null) return '';
+  const clean = sanitizeTranscriptText(String(value));
+  const summaryMatch = clean.match(/^>\s*\*\*子代理消息(?:（[^）]*）)?\*\*[：:]\s*(.+)$/m);
+  let candidate = '';
+  if (summaryMatch) {
+    candidate = summaryMatch[1];
+  } else if (stripMarkdownPrefix) {
+    const firstLine = clean.split(/\r?\n/).find((line) => line.replace(/^[>\s#]+/, '').trim());
+    candidate = firstLine || '';
+  } else {
+    candidate = clean;
+  }
+  candidate = candidate
+    .replace(stripMarkdownPrefix ? /^[>\s#]+/ : /^$/, '')
+    .replace(/<\/?(?:teammate-message|user_query|system-reminder)\b[^>]*/gi, '')
+    .replace(/\*\*/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return maxLength && candidate.length > maxLength ? candidate.slice(0, maxLength) : candidate;
 }
 
 function outputToText(value) {
@@ -490,7 +633,7 @@ function parseWorkBuddyTranscript(jsonlPathOrContent, options) {
     } else if (role === 'assistant' || type === 'assistant' || type === 'message') {
       const target = ensureAssistantTurn(ts, msgModel);
       const text = collectTextFromContent(content) || (typeof record.text === 'string' ? record.text : '');
-      appendText(target, text);
+      appendText(target, sanitizeTranscriptText(text));
       const inlineThinking = handleContentItems(target, content);
       if (inlineThinking) appendThinking(target, inlineThinking);
       if (Array.isArray(record.tool_calls)) {
@@ -531,7 +674,7 @@ function parseWorkBuddyTranscript(jsonlPathOrContent, options) {
   let firstUserLine = '';
   for (const turn of cleanTurns) {
     if (turn.role === 'user' && turn.text.trim()) {
-      firstUserLine = turn.text.trim().split(/\r?\n/)[0].replace(/^#+\s*/, '').trim().slice(0, 48);
+      firstUserLine = cleanTitleValue(turn.text, 48, true);
       break;
     }
   }
@@ -543,8 +686,11 @@ function parseWorkBuddyTranscript(jsonlPathOrContent, options) {
 
   if (!sessionId && filePath) sessionId = path.basename(filePath).replace(/\.jsonl$/i, '');
 
+  const explicitTitle = cleanTitleValue(opts.title, 0, false);
+  const metaTitle = cleanTitleValue(titleFromMeta, 0, false);
+
   return {
-    title: opts.title || titleFromMeta || firstUserLine || '未命名会话',
+    title: explicitTitle || metaTitle || firstUserLine || '未命名会话',
     sessionId: sessionId || '',
     model: sessionModel || '',
     startedAt: toIso(firstTs),
@@ -1051,6 +1197,7 @@ function exportSessionJson(parsed, options) {
 
 module.exports = {
   redactText,
+  sanitizeTranscriptText,
   parseWorkBuddyTranscript,
   exportSessionMarkdown,
   exportSessionHtml,

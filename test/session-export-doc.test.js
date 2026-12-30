@@ -8,12 +8,14 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const {
   EXPORT_TEMPLATES,
+  PRINT_TEMPLATES,
   getTemplateMeta,
   buildTemplateCss,
   buildBrandLogoSvg,
 } = require('../scripts/session-export-templates');
 const {
   redactText,
+  sanitizeTranscriptText,
   parseWorkBuddyTranscript,
   exportSessionMarkdown,
   exportSessionHtml,
@@ -300,4 +302,116 @@ test('render-export-previews CLI writes 4 non-empty redacted preview HTML files'
     assert.ok(html.includes('[REDACTED]'));
     assert.ok(!html.includes('C:\\Users\\demo\\'), tpl.id + ' leaked local username');
   }
+});
+
+test('sanitizeTranscriptText converts teammate-message into clean Markdown without protocol tags', () => {
+  const raw = '<teammate-message teammate_id="general-purpose-1" summary="Skill 评审">正文内容</teammate-message>';
+  const clean = sanitizeTranscriptText(raw);
+  assert.ok(clean.startsWith('> **子代理消息（general-purpose-1）**：Skill 评审'));
+  assert.ok(clean.includes('正文内容'));
+  assert.ok(!clean.includes('<teammate-message'));
+
+  const rows = [
+    JSON.stringify({ role: 'user', timestamp: Date.UTC(2026, 9, 13, 1, 31, 47), content: raw }),
+    JSON.stringify({ role: 'assistant', content: '收到回复' }),
+  ].join('\n');
+  const parsed = parseWorkBuddyTranscript(rows);
+  assert.equal(parsed.title, 'Skill 评审');
+  assert.ok(!parsed.title.includes('<teammate-message'));
+  const md = exportSessionMarkdown(parsed);
+  const html = exportSessionHtml(parsed, { template: 'clean-print' });
+  for (const output of [parsed.turns[0].text, md, html]) {
+    assert.ok(!output.includes('<teammate-message'));
+    assert.ok(output.includes('正文内容'));
+  }
+  assert.ok(html.includes('子代理消息（general-purpose-1）'));
+  assert.ok(!md.includes('UTC'), 'timestamps use local time without UTC suffix');
+  const expectedDate = new Date(Date.UTC(2026, 9, 13, 1, 31, 47));
+  const pad = (n) => String(n).padStart(2, '0');
+  const localStamp = expectedDate.getFullYear() + '-' + pad(expectedDate.getMonth() + 1) + '-' + pad(expectedDate.getDate())
+    + ' ' + pad(expectedDate.getHours()) + ':' + pad(expectedDate.getMinutes()) + ':' + pad(expectedDate.getSeconds());
+  assert.ok(md.includes(localStamp));
+});
+
+test('sanitizeTranscriptText strips protocol context, unwraps user_query and skips reminder-only turns', () => {
+  const tags = [
+    'system-reminder', 'cb_summary', 'conversation_history_summary', 'memory_and_skills_reminder',
+    'project_context', 'project_layout', 'user_info', 'identity_context', 'product_identity',
+    'tone_and_style', 'user_custom_instructions', 'connector-status', 'current_time', 'craft_mode',
+  ];
+  const wrapped = tags.map((tag) => '<' + tag + ' data-x="1">机密上下文 ' + tag + '</' + tag + '>').join('\n');
+  const clean = sanitizeTranscriptText(wrapped + '\n\n\n\n<user_query>真正的问题</user_query>\n</user_query>');
+  assert.equal(clean, '真正的问题');
+  assert.ok(!/\n{3,}/.test(sanitizeTranscriptText('甲\n\n\n\n\n乙')));
+
+  const truncated = sanitizeTranscriptText('<teammate-message teammate_id="general-purpose-1');
+  assert.ok(!truncated.includes('<teammate-message') && !truncated.includes('general-purpose-1"') && truncated.includes('general-purpose-1'));
+
+  const rows = [
+    JSON.stringify({ role: 'user', content: '<system-reminder>仅系统提醒</system-reminder>' }),
+    JSON.stringify({ role: 'user', content: '<system-reminder>忽略提醒</system-reminder><user_query>真正的问题</user_query>' }),
+  ].join('\n');
+  const parsed = parseWorkBuddyTranscript(rows);
+  assert.equal(parsed.turns.length, 1);
+  assert.equal(parsed.turns[0].text, '真正的问题');
+  assert.equal(parsed.title, '真正的问题');
+});
+
+test('sanitizeTranscriptText preserves protocol examples inside fenced code and inline backticks', () => {
+  const fenced = [
+    '```html',
+    '<system-reminder>代码示例不能被删</system-reminder>',
+    '<teammate-message teammate_id="demo">示例</teammate-message>',
+    '```',
+  ].join('\n');
+  const inline = '`<user_query>行内示例</user_query>`';
+  const clean = sanitizeTranscriptText('<system-reminder>外部提醒</system-reminder>\n\n' + fenced + '\n\n' + inline + '\n\n<user_query>外部问题</user_query>');
+  assert.ok(clean.includes(fenced), 'fenced code stays byte-for-byte intact');
+  assert.ok(clean.includes(inline), 'inline code stays intact');
+  assert.ok(clean.includes('外部问题'));
+  assert.ok(!clean.includes('外部提醒'));
+
+  const parsed = parseWorkBuddyTranscript(JSON.stringify({ role: 'user', content: fenced + '\n\n真正提问' }));
+  assert.ok(parsed.turns[0].text.includes('<system-reminder>代码示例不能被删</system-reminder>'));
+});
+
+test('parseWorkBuddyTranscript prefers options.title over metadata and derived titles', () => {
+  const rows = [
+    JSON.stringify({ type: 'session_meta', title: '元数据标题' }),
+    JSON.stringify({ role: 'user', content: '<user_query>回退标题</user_query>' }),
+  ].join('\n');
+  assert.equal(parseWorkBuddyTranscript(rows, { title: '官方数据库标题' }).title, '官方数据库标题');
+  assert.equal(parseWorkBuddyTranscript(rows, { title: '#1 官方优先级' }).title, '#1 官方优先级');
+  assert.equal(parseWorkBuddyTranscript(rows, { title: '  ' }).title, '元数据标题');
+  const dirtyMeta = parseWorkBuddyTranscript([
+    JSON.stringify({ title: '<teammate-message teammate_id="general-purpose-1' }),
+    JSON.stringify({ role: 'user', content: '干净回退' }),
+  ].join('\n'));
+  assert.ok(!dirtyMeta.title.includes('<teammate-message'));
+});
+
+test('PRINT_TEMPLATES exposes clean-print, matcha-print and academic with clean print CSS', () => {
+  assert.deepEqual(PRINT_TEMPLATES.map((t) => t.id), ['clean-print', 'matcha-print', 'academic']);
+  assert.deepEqual(EXPORT_TEMPLATES.map((t) => t.id), [
+    'obsidian-editorial', 'matcha-parchment', 'aurora-glass', 'swiss-minimal',
+  ]);
+  assert.equal(getTemplateMeta('unknown-template').id, 'matcha-parchment');
+  const parsed = sampleParsed();
+  for (const tpl of PRINT_TEMPLATES) {
+    const meta = getTemplateMeta(tpl.id);
+    assert.equal(meta.id, tpl.id);
+    assert.ok(meta.name && meta.nameEn && meta.tagline);
+    const css = buildTemplateCss(tpl.id);
+    assert.ok(css.includes('#ffffff'));
+    assert.ok(css.includes('@media print'));
+    assert.ok(css.includes('.wd-turn') && css.includes('.wd-code'));
+    assert.ok(!/@import\s|url\(\s*['"]?https?:/i.test(css));
+    const html = exportSessionHtml(parsed, { template: tpl.id });
+    assert.ok(html.includes('wd-tpl-' + tpl.id));
+    assert.ok(html.includes(css.trim()));
+  }
+  assert.ok(getTemplateMeta('clean-print').palette.accent === '#16a34a');
+  assert.ok(buildTemplateCss('clean-print').includes('#111827') && buildTemplateCss('clean-print').includes('#16a34a'));
+  assert.ok(buildTemplateCss('matcha-print').includes('#f3f7ee') && buildTemplateCss('matcha-print').includes('#3b6d11'));
+  assert.ok(buildTemplateCss('academic').includes('serif') && buildTemplateCss('academic').includes('border'));
 });

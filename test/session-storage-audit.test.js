@@ -43,3 +43,35 @@ test('session-storage-audit classifies files, joins titles, and spots orphans', 
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
+
+test('session-storage-audit folds identical cross-account synced copies', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-audit-dup-'));
+  try {
+    const dataRoot = path.join(dir, 'wb');
+    const ws1 = path.join(dataRoot, 'projects', 'proj-1');
+    const ws2 = path.join(dataRoot, 'projects', 'proj-2');
+    fs.mkdirSync(ws1, { recursive: true });
+    fs.mkdirSync(ws2, { recursive: true });
+    fs.writeFileSync(path.join(ws1, 'dup-a.jsonl'), 'x'.repeat(8000));
+    fs.writeFileSync(path.join(ws2, 'dup-b.jsonl'), 'x'.repeat(8000));
+
+    const dbPath = path.join(dataRoot, 'workbuddy.db');
+    const db = new DatabaseSync(dbPath);
+    db.exec('CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT, custom_title TEXT, cwd TEXT, user_id TEXT, deleted_at TEXT)');
+    const ins = db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?)');
+    ins.run('dup-a', 'Synced Task', '', 'D:\\proj', 'u1', null);
+    ins.run('dup-b', 'Synced Task', '', 'D:\\proj', 'u2', '2026-12-02');
+    db.close();
+
+    const report = auditSessionStorage({ dataRoot, dbPath, hugeThresholdBytes: 5000 });
+    assert.equal(report.totalBytes, 16000);
+    assert.equal(report.uniqueSessions, 1);
+    assert.equal(report.topSessions.length, 1);
+    assert.equal(report.topSessions[0].copyCount, 2);
+    assert.equal(report.topSessions[0].sessionId, 'dup-a'); // prefers non-deleted active copy
+    assert.equal(report.reclaimable.duplicateCopyCount, 1);
+    assert.equal(report.reclaimable.duplicateCopyBytes, 8000);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});

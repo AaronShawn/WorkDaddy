@@ -81,8 +81,8 @@
     "--wb-error-foreground": "#F64041",
     "--wb-bg-overlay": "rgba(230,230,233,0.4)",
     "--wb-border-hover": "rgba(255,255,255,0.3)",
-    "--wb-color-text-tertiary": "rgba(242,242,244,0.5)",
-    "--wb-text-muted": "rgba(242,242,244,0.36)",
+    "--wb-color-text-tertiary": "rgba(242,242,244,0.72)",
+    "--wb-text-muted": "rgba(242,242,244,0.68)",
     "--wb-error": "#F64041",
     "--wb-bg-hover": "rgba(255,255,255,0.07)",
     "--wb-palette-black-20": "rgba(230,230,233,0.2)",
@@ -469,7 +469,7 @@
     "--wb-shadow-elevated": "0 8px 24px rgba(15, 23, 42, 0.10)",
     "--wb-badge-img": "#f9ab00",
     "--wb-shadow-card-hover": "0 8px 20px rgba(0, 0, 0, 0.12)",
-    "--wb-color-text-hint": "rgba(242,242,244,0.36)",
+    "--wb-color-text-hint": "rgba(242,242,244,0.68)",
     "--wb-text-danger": "#DC2626",
     "--wb-switcher-text-active": "rgba(230,230,233,0.88)",
     "--wb-accent-blue": "#4f86ff",
@@ -548,7 +548,7 @@
     "--wb-apps-toggle-line-dark-hover": "rgba(255, 255, 255, 0.15)",
     "--wb-bg-surface-overlay-strong": "rgba(230,230,233,0.08)",
     "--wb-bg-surface-overlay-soft": "rgba(230,230,233,0.04)",
-    "--wb-text-faded": "rgba(230,230,233,0.3)",
+    "--wb-text-faded": "rgba(230,230,233,0.68)",
     "--wb-activity-card-border": "rgba(15, 23, 42, 0.05)",
     "--wb-activity-card-shadow": "0 18px 44px rgba(15, 23, 42, 0.10)",
     "--wb-activity-card-close-default": "rgba(31, 41, 55, 0.35)",
@@ -674,6 +674,12 @@
     "--wb-font-mono": "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
     "--wb-shadow-input-card": "inset 0 -1px 0 rgba(0, 0, 0, 0.04)",
     "--wb-color-accent-brand": "#00C29A",
-    "--wb-color-text-on-primary": "#0a0a0a"
+    "--wb-color-text-on-primary": "#0a0a0a",
+    "--wbs-glass-base": "#0a0a0a",
+    "--wbs-glass-sidebar": "color-mix(in srgb, var(--wbs-glass-base) 66%, transparent)",
+    "--wbs-glass-reading": "color-mix(in srgb, var(--wbs-glass-base) 59%, transparent)",
+    "--wbs-glass-card": "color-mix(in srgb, var(--wbs-glass-base) 62%, transparent)",
+    "--wbs-glass-popover": "color-mix(in srgb, var(--wbs-glass-base) 72%, transparent)",
+    "--wbs-glass-blur": "18px"
   }
 }

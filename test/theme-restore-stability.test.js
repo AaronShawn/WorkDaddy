@@ -22,7 +22,9 @@ for (const saved of ['default', 'dark', 'eye-care', 'cyber-purple', 'nebula', 's
     };
     vm.runInNewContext(source.slice(start, end), context);
     await context.restoreSavedTheme();
-    assert.deepEqual(applied, [saved === null || saved === 'missing' ? 'default' : saved]);
+    // 旧版 nebula 主题迁移为「深色基础主题 + 独立毛玻璃开关」
+    const expected = saved === null || saved === 'missing' ? 'default' : (saved === 'nebula' ? 'dark' : saved);
+    assert.deepEqual(applied, [expected]);
   });
 }
 

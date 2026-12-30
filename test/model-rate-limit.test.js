@@ -124,26 +124,47 @@ test('cap statistics subscribe without auto-continue, catch terminal warnings an
 test('model usage limit observer records business code 6000 separately', () => {
   const listeners = new Set();
   const records = [];
-  const state = { model: 'deepseek-v4.1-flash', error: {
-    code: 6000, requestModelId: 'deepseek-v4.1-flash', message: '用量限制',
-  } };
+  let state = { model: 'deepseek-v4.1-flash' };
   const observer = inject.createModelRateLimitObserver({
     discover: () => [{ conversationId: 'usage-session', sessionStore: {
       getState: () => state, subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn); },
     } }],
     record: value => records.push(value), setInterval: () => 1, clearInterval() {},
   });
+  state = { model: 'deepseek-v4.1-flash', error: {
+    code: 6000, requestModelId: 'deepseek-v4.1-flash', message: '用量限制',
+  } };
+  for (const fn of listeners) fn();
   assert.equal(records.length, 1);
   assert.equal(records[0].errorCode, 6000);
   assert.equal(records[0].limitType, 'usage');
   observer.destroy();
 });
 
+test('errors restored with the session are baseline, not a new account limit', () => {
+  const listeners = new Set();
+  const records = [];
+  let state = { model: 'deepseek-v4.1-flash', error: capError({ requestId: 'assistant-old' }) };
+  const observer = inject.createModelRateLimitObserver({
+    discover: () => [{ conversationId: 'restored-session', sessionStore: {
+      getState: () => state, subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn); },
+    } }],
+    record: value => records.push(value), setInterval: () => 1, clearInterval() {},
+  });
+  for (const fn of listeners) fn();
+  assert.equal(records.length, 0, 'restored session error must not be attributed to the current account');
+  state = { model: 'deepseek-v4.1-flash', error: capError({ requestId: 'assistant-new' }) };
+  for (const fn of listeners) fn();
+  assert.equal(records.length, 1, 'a genuinely new cap after binding is still reported');
+  assert.equal(records[0].assistantId, 'assistant-new');
+  observer.destroy();
+});
+
 function reporterContext(api) {
-  const start = source.indexOf('    function acRecordModelRateLimit(');
+  const start = source.indexOf('    function acRateLimitSignature(');
   const end = source.indexOf('\n    function acControllerSnapshot(', start);
-  const context = { api, acRateLimitRecorded: Object.create(null), acCurrentUidPromise: null,
-    window: { dispatchEvent() {} }, Event: function () {} };
+  const context = { api, acRateLimitRecorded: Object.create(null), acRateLimitSuppressed: Object.create(null),
+    acCurrentUidPromise: null, window: { dispatchEvent() {} }, Event: function () {} };
   vm.createContext(context);
   vm.runInContext(source.slice(start, end), context);
   return context;
@@ -287,10 +308,9 @@ test('renderer cap cleanup calls the native timer API with a valid receiver', ()
 test('model limit observer resolves the display name from available models', () => {
   const listeners = new Set();
   const records = [];
-  const state = {
+  let state = {
     model: 'm-1',
     availableModels: [{ id: 'm-1', name: 'DeepSeek V4.1 Flash' }],
-    error: { code: 6004, requestModelId: 'm-1', terminal: { bizCode: 6004, details: 'Reset at 2026-10-16 17:21:48 (UTC+8)' } },
   };
   const observer = inject.createModelRateLimitObserver({
     discover: () => [{ conversationId: 'limit-session', sessionStore: {
@@ -298,6 +318,8 @@ test('model limit observer resolves the display name from available models', () 
     } }],
     record: value => records.push(value), setInterval: () => 1, clearInterval() {},
   });
+  state = { ...state, error: { code: 6004, requestModelId: 'm-1', terminal: { bizCode: 6004, details: 'Reset at 2026-10-16 17:21:48 (UTC+8)' } } };
+  for (const fn of listeners) fn();
   assert.equal(records.length, 1);
   assert.equal(records[0].errorRequestModelId, 'm-1');
   assert.equal(records[0].errorModelName, 'DeepSeek V4.1 Flash');
@@ -320,4 +342,30 @@ test('model limit reporter refreshes the current account after a seamless switch
     errorCode: 6004, errorRequestModelId: 'model-y', errorResetAt: 1792142508000 });
   await flush();
   assert.deepEqual(posts.map(post => [post.uid, post.modelId]), [['user-a', 'model-x'], ['user-b', 'model-y']]);
+});
+
+test('inherited rate-limit banner auto-dismiss has an enhance-page toggle', () => {
+  assert.match(source, /wbs-rate-limit-dismiss-until/);
+  assert.match(source, /function requestAccountSwitch\(body\) \{[\s\S]{0,260}wbs-rate-limit-dismiss-until/);
+  assert.match(source, /function switchAccount\(account\) \{[\s\S]{0,180}wbs-rate-limit-dismiss-until/);
+  assert.match(source, /\.rate-limit-info-banner \.credits-insufficient-bar-btn-close/);
+  assert.match(source, /window\.__wbsRateLimitAutoDismiss/);
+  assert.match(source, /SWITCH_WINDOW_MS = 180000/);
+  assert.match(source, /if \(!enabled \|\| marked <= Date\.now\(\)\)/);
+  assert.match(source, /var until = Math\.min\(marked, Date\.now\(\) \+ SWITCH_WINDOW_MS\)/);
+  assert.doesNotMatch(source, /BOOT_WINDOW_MS/);
+  assert.match(source, /new MutationObserver\(closeInheritedRateLimitBanner\)/);
+  assert.match(source, /id="wbs-rate-limit-auto-dismiss"/);
+  assert.match(source, /readRateLimitAutoDismiss\(\)/);
+  assert.match(source, /writeRateLimitAutoDismiss\(/);
+  assert.match(daemonSource, /function dismissInheritedRateLimitAfterSwitch\(\)/);
+  assert.match(daemonSource, /dismissInheritedRateLimitAfterSwitch\(\);/);
+});
+
+test('controller errors restored on reload are suppressed from cross-account reporting', () => {
+  assert.match(source, /var acRateLimitSuppressed = Object\.create\(null\);/);
+  assert.match(source, /if \(acRateLimitSuppressed\[signature\]\) return;/);
+  assert.match(source, /function acSuppressInheritedRateLimit\(snapshot\)/);
+  assert.match(source, /acSuppressInheritedRateLimit\(snap\);/);
+  assert.match(source, /acSuppressInheritedRateLimit\(initialSnapshot\);/);
 });

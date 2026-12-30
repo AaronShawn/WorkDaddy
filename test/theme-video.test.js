@@ -270,6 +270,7 @@ async function applyThemeSandbox(t, theme, extra = {}) {
     getTheme: () => theme, THEMES_DIR: dir, DATA_DIR: dir, path, fs,
     LOCAL_THEME_OVERRIDES: [], themeExtrasCss: () => '', themeVarsCss: () => '',
     MAX_BACKGROUND_BLUR_PX: 24, readBackgroundBlur: () => 0,
+    MAX_SIDEBAR_BLUR_PX: 20, readSidebarBlur: () => 0,
     resolveVideoFile, VIDEO_LAYER_CSS, videoRootBackground,
     lastVideoKey: '', wallpaperRotation: { status: () => ({ mode: 'manual' }) },
     setTimeout: resolve => resolve(),
@@ -291,7 +292,7 @@ test('theme apply hands the video layer to the renderer instead of a data URL ba
   const seen = await applyThemeSandbox(t, {
     id: 'nebula', dark: true, colors: { '--wb-bg-primary': '#111' }, video: 'background.mp4',
   });
-  assert.match(seen.expression, /#root\{background:linear-gradient\(rgba\(0,0,0,0\.3\)/);
+  assert.match(seen.expression, /#root\{background:linear-gradient\(rgba\(0,0,0,0\.27\)/);
   assert.doesNotMatch(seen.expression, /data:image/, 'video mode must not embed an image background');
   assert.deepEqual(seen.applied, [['nebula', 'background.mp4']]);
   assert.equal(seen.disposed, 0);

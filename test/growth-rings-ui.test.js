@@ -359,8 +359,8 @@ test('growth details link unfinished tasks to the official center and keep claim
   assert.match(inject, /\.wbs-growth-task-action\[disabled\]/);
 });
 
-test('daily labels share a black light treatment and one glass dark treatment', () => {
-  assert.match(inject, /\.wbs-daily-rings,\.wbs-checkin-tag\.ok\{--wbs-badge-bg:var\(--wb-color-text-primary/);
+test('daily labels share a theme-accent light treatment and one glass dark treatment', () => {
+  assert.match(inject, /\.wbs-daily-rings,\.wbs-checkin-tag\.ok\{--wbs-badge-bg:var\(--wb-button-primary-bg,var\(--wb-color-text-primary/);
   assert.match(inject, /:is\(html\.cb-dark,html\[data-theme="dark"\],html\[data-wbs-theme-id="dark"\],html\[data-wbs-theme-id="cyber-purple"\],html\[data-wbs-theme-id="nebula"\],body\[data-vscode-theme-name\*="dark" i\]\) \.wbs-daily-rings/);
   assert.match(inject, /backdrop-filter:blur\(12px\)/);
 });

@@ -42,6 +42,10 @@ const {
   sniffVideo, resolveVideoFile, videoRootBackground,
   updateVideoInRenderer, disposeVideoInRenderer,
 } = require('./wallpaper-video');
+const {
+  GLASS_TEMPLATES, styleFromTemplate, effectiveGlassStyle, readGlassStyle: readGlassStyleFile,
+  writeGlassStyle: writeGlassStyleFile, glassTokensCss, scrimGradient,
+} = require('./glass-presets.js');
 const { readClientLaunchSettings, setClientLaunchSettings, getClientLaunchArgs } = require('./client-launch-settings.js');
 const { getWorkBuddyLaunchEnv, workBuddyAuthMode } = require('./workbuddy-launch-env.js');
 const { inspectClientTemp, requestClientTempCleanup, runPendingClientTempCleanup } = require('./client-temp.js');
@@ -725,6 +729,17 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.15.2：修复 issue #39 macOS 国内版提示「未找到应用，启动失败」——打包脚本始终用最新
 //         客户端过滤规则整体替换壳内发现函数（排除 WorkBuddy Code*），并清理旧壳里累积的
 //         重复启动器行；仅 macOS 打包与启动器变化，无 daemon 侧逻辑变化。
+// 1.15.3：nebula 毛玻璃主题接管改进——壁纸按魔数校验格式、本地 HTTP 壁纸 URL 规避超长
+//         data URL 被 Chromium 丢弃，配合注入层自定义下拉与全页玻璃令牌统一可读性。
+//         同时修复昼夜自动切换开启时，同周期内关闭重开/重载 WorkBuddy 跳过重注入主题的问题。
+// 1.15.4：背景蒙版默认提升到 20%（参考 dsh-wallpaper-engine scrim 0.25），避免亮壁纸下
+//         玻璃与文字可读性不足；不改已保存的 mask.json 用户设置。
+// 1.15.5：侧栏模糊与主区背景模糊拆成两块独立可调（/api/sidebar-blur，默认 0 不模糊），
+//         通知面板与头像菜单接入共享毛玻璃，弹层出现时给背后再叠一层模糊。
+// 1.15.6：切号/页面刷新后官方深色主题就绪晚于 CDP 首次检查时，restoreSavedTheme 有限重试，
+//         避免主题效果丢失。
+// 1.15.7：背景蒙版默认提升到 27%（仍不改已保存的 mask.json）；用量明细模型额度圆点左侧补内边距，
+//         避免 2px 光环被滚动容器裁剪。
 // 1.16.0：新增全历史增量 Token 索引（usage-index.sqlite + 后台 Worker）、标题栏常驻上下文胶囊
 //         与活动热力图面板（含子代理开关、全局去重与删文件扣减）。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
@@ -770,6 +785,9 @@ selectWorkBuddyAuthMode(CDP_PORT_HINT);
 const UI_PORT_FILE = path.join(DATA_DIR, 'ui-port.json');
 const API_TOKEN_FILE = path.join(DATA_DIR, '.api-token');
 const BACKGROUND_BLUR_FILE = path.join(DATA_DIR, 'background-blur.json');
+const SIDEBAR_BLUR_FILE = path.join(DATA_DIR, 'sidebar-blur.json');
+const readGlassStyle = () => readGlassStyleFile(DATA_DIR, fs, path);
+const writeGlassStyle = (patch) => writeGlassStyleFile(DATA_DIR, patch, fs, path);
 const themeTextShadow = require('./theme-text-shadow.js').createThemeTextShadow(path.join(DATA_DIR, 'theme-text-shadow.json'));
 const {
   createThemeSchedule,
@@ -779,6 +797,7 @@ const themeSchedule = createThemeSchedule(path.join(DATA_DIR, 'theme-schedule.js
   nativeOnly: PROFILE.capabilities.nativeComposer === true,
 });
 const MAX_BACKGROUND_BLUR_PX = 32;
+const MAX_SIDEBAR_BLUR_PX = 20;
 const CREDIT_USAGE_DB_FILE = path.join(DATA_DIR, 'credit-usage.db');
 const CREDIT_USAGE_STORE = createCreditUsageStore({ dbPath: CREDIT_USAGE_DB_FILE, profileId: PROFILE.id });
 const USAGE_INDEX = createUsageIndex({
@@ -852,6 +871,22 @@ async function readAccountTokenForQuota(uid) {
   return wdCompatAuthToken(raw && raw.auth) || '';
 }
 
+// 1.15.3: 账号列表的免费额度查询覆盖所有本机已保存账号，未登录账号的凭据
+// 只能从加密备份读取；当前登录账号仍优先使用实时 live auth，避免用到旧 token。
+async function readAnyAccountBackupTokenForQuota(uid) {
+  const live = await readAccountTokenForQuota(uid).catch(() => '');
+  if (live) return live;
+  try {
+    const file = accountBackupFile(uid);
+    if (!fs.existsSync(file)) return '';
+    const raw = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(file, 'utf8')));
+    if (accountIdentity(raw.account) !== uid) return '';
+    return wdCompatAuthToken(raw && raw.auth) || '';
+  } catch (_) {
+    return '';
+  }
+}
+
 async function quotaTokenScanBase() {
   const accounts = listAccounts(DATA_DIR);
   const historyOptions = codeBuddyFiles ? codeBuddyFiles.tokenOptions({ excludeOwners: codeBuddyForeignOwnerIds() }) : null;
@@ -891,6 +926,8 @@ const modelQuotaService = createModelQuotaService({
   currentUid: () => String((currentAccount() || {}).uid || ''),
   currentAccount: () => currentAccount(),
   readAccountToken: readAccountTokenForQuota,
+  readAnyAccountToken: readAnyAccountBackupTokenForQuota,
+  listAccounts: () => listAccounts(DATA_DIR),
   getCachedAccount: (uid) => accountCreditCache.get(uid),
   listDailyUsage,
   syncCurrentUsage: (uid, token) => syncCurrentCreditUsage(uid, token),
@@ -3612,6 +3649,7 @@ async function connectCdp() {
     ws.onclose = () => {
       cdp.connected = false;
       cdp.ws = null;
+      lastScheduledThemeKey = null;
       const aborted = rejectPendingCdpRequests('CDP 连接已断开');
       if (aborted) log(`[cdp] 连接断开，已中止 ${aborted} 个未完成请求`);
       if (pendingReloadInjection) settlePendingReloadInjection(pendingReloadInjection, false);
@@ -4159,6 +4197,23 @@ function reloadCodeBuddyIdePages() {
 
 async function reloadWorkBuddyPage(options = {}) {
   if (!cdp.connected) throw new Error('CDP 未连接，无法自动刷新窗口');
+  // 切号后若停留在原会话页，WorkBuddy 会把上一个账号的限频提示条随会话错误状态带过来，
+  // 且可能在 reload 数十秒后才懒加载渲染。受增强页「切号自动关闭限频提示」开关控制，
+  // 默认自动点 ×，由 inject.js 的 MutationObserver 接力处理更晚出现的继承弹窗。
+  function dismissInheritedRateLimitAfterSwitch() {
+    const expr = `(function(){
+      if(typeof document==='undefined')return;
+      try{if(localStorage.getItem('wbs-rate-limit-auto-dismiss')==='0')return}catch(_){}
+      var tries=0;
+      function tick(){
+        var b=document.querySelector('.rate-limit-info-banner .credits-insufficient-bar-btn-close');
+        if(b&&b.getBoundingClientRect().width>0){try{b.click()}catch(_){}return}
+        if(++tries<20)setTimeout(tick,500);
+      }
+      tick();
+    })()`;
+    cdpSend('Runtime.evaluate', { expression: expr, returnByValue: true }).catch(() => {});
+  }
   const reloadStartedAt = Date.now();
   const reloadTarget = options && options.account ? String(options.account.uid || '').slice(0, 64) : '';
   log(`[cdp] 开始刷新 WorkBuddy 页面 target=${reloadTarget || '-'} waitForInjection=${options.waitForInjection !== false}`);
@@ -4287,6 +4342,13 @@ async function reloadWorkBuddyPage(options = {}) {
     }
     if (options.account && PROFILE.kind === 'workbuddy') {
       log(`[cdp] 切号后页面刷新流程结束 target=${reloadTarget || '-'} restartRequired=${accountSync ? accountSync.restartRequired === true : false} verified=${accountSync ? accountSync.verified === true : false} reason=${accountSync && accountSync.reason ? accountSync.reason : '-'} elapsed=${Math.max(0, Date.now() - reloadStartedAt)}ms`);
+      dismissInheritedRateLimitAfterSwitch();
+      // 切号刷新会回到官方浅色，且这条刷新路径不保证触发 loadEventFired 的主题恢复；
+      // 显式恢复已保存主题与壁纸，避免切号后背景图消失、需要手动重新设置。
+      const caps = PROFILE.capabilities || {};
+      if (caps.theme && caps.themeTakeover !== false && typeof applyThemeWithNotReadyRetry === 'function') {
+        applyThemeWithNotReadyRetry().catch((e) => log('[theme] 切号后恢复主题失败: ' + e.message));
+      }
     }
     if (options.waitForInjection === false) return true;
     const mounted = await pending.ready;
@@ -10260,6 +10322,9 @@ const PUBLIC_API_PATHS = new Set([
   '/api/status',
   '/api/about',
   '/api/about/',
+  // 只读主题壁纸图：给渲染进程 CSS background-image 用，避免把数 MB 的 base64 内联进样式表
+  // （Chromium 会丢弃超长的 #root 规则，导致壁纸完全应用不上）。仅返回 THEMES_DIR 内的图片。
+  '/api/theme-wallpaper',
   '/api/update-check',
   '/api/update-status',
   // 一键恢复重启：仅 loopback 可达，权限等同于本地 launcher；由用户在状态页确认触发，不静默执行。
@@ -10284,6 +10349,24 @@ function isAllowedApiOrigin(origin) {
   } catch (_) {
     return false;
   }
+}
+
+/** 按文件魔数判定图片真实 MIME，防止上传声明与落盘格式不一致导致浏览器解码失真。 */
+const IMAGE_MAGICS = [
+  { mime: 'image/png', bytes: [0x89, 0x50, 0x4e, 0x47] },
+  { mime: 'image/jpeg', bytes: [0xff, 0xd8, 0xff] },
+  { mime: 'image/webp', bytes: [0x52, 0x49, 0x46, 0x46] },
+];
+
+function imageMimeFromMagic(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return '';
+  for (const entry of IMAGE_MAGICS) {
+    const matched = entry.bytes.every((byte, i) => buf[i] === byte);
+    if (!matched) continue;
+    if (entry.mime === 'image/webp' && buf.toString('ascii', 8, 12) !== 'WEBP') continue;
+    return entry.mime;
+  }
+  return '';
 }
 
 function hasApiToken(req) {
@@ -11954,11 +12037,11 @@ function initBuiltinAssets() {
         log('[init] 已补齐 nebula 主题背景图');
       }
     }
-    // 3) 默认蒙版 10%（仅当 mask.json 不存在，不覆盖用户设置）
+    // 3) 默认蒙版 27%（参考 dsh-wallpaper-engine scrim 0.25；仅当 mask.json 不存在，不覆盖用户设置）
     const maskFile = path.join(DATA_DIR, 'mask.json');
     if (!fs.existsSync(maskFile)) {
-      fs.writeFileSync(maskFile, JSON.stringify({ opacity: 0.1 }, null, 2));
-      log('[init] 首次初始化：背景蒙版默认 10% -> mask.json');
+      fs.writeFileSync(maskFile, JSON.stringify({ opacity: 0.27 }, null, 2));
+      log('[init] 首次初始化：背景蒙版默认 27% -> mask.json');
     }
     // 4) 背景毛玻璃默认关闭（仅当配置不存在，不覆盖用户设置）
     if (!fs.existsSync(BACKGROUND_BLUR_FILE)) {
@@ -12543,7 +12626,7 @@ async function resolveScheduledThemeWithSystem(cfg) {
 function stopThemeSchedulePolling() {
   if (themeScheduleTimer) { clearInterval(themeScheduleTimer); themeScheduleTimer = null; themeScheduleTimerIntervalMs = 0; }
 }
-async function applyScheduledThemeTick(force = false) {
+async function applyScheduledThemeTick(force = false, options = {}) {
   const cfg = themeSchedule.read();
   if (!cfg.enabled) { stopThemeSchedulePolling(); return { enabled: false, applied: false }; }
   const transportReady = typeof themeTransportAvailable === 'function' ? themeTransportAvailable() : cdp.connected;
@@ -12558,11 +12641,14 @@ async function applyScheduledThemeTick(force = false) {
     themeScheduleOverridePeriod = null;
   }
   const key = target.mode + ':' + target.period + ':' + target.themeId;
-  if (!force && key === lastScheduledThemeKey) {
+  if (!force && !options.restore && key === lastScheduledThemeKey) {
     return { enabled: true, applied: false, unchanged: true, ...target };
   }
   if (force) themeScheduleOverridePeriod = null;
-  const info = await applyThemeByCdp(target.themeId, { automatic: true, schedulePoll: true, ...(nativeOnly ? { nativeOnly: true } : {}) });
+  const applyOptions = { automatic: true, schedulePoll: true, ...(nativeOnly ? { nativeOnly: true } : {}) };
+  const info = options.restore
+    ? await applyThemeByCdpWithNotReadyRetry(target.themeId, applyOptions)
+    : await applyThemeByCdp(target.themeId, applyOptions);
   if (info && info.cancelled) return { enabled: true, applied: false, cancelled: true, ...target };
   lastScheduledThemeKey = key;
   try {
@@ -12595,9 +12681,33 @@ function startThemeSchedulePolling() {
 function readSavedThemeId() {
   try {
     const id = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'current-theme.json'), 'utf8')).id;
+    // 旧版「nebula 毛玻璃」主题平滑迁移为「深色基础主题 + 独立毛玻璃开关」，
+    // 保证升级后原视觉与壁纸不丢，同时基础主题可自由切换。
+    if (id === 'nebula') {
+      try {
+        if (!fs.existsSync(path.join(DATA_DIR, 'glass-style.json'))) writeGlassStyle({ enabled: true, template: 'nebula-dark' });
+      } catch (_) {}
+      return 'dark';
+    }
     if (typeof id === 'string' && (id === 'default' || id === 'system' || getTheme(id))) return id;
   } catch (_) {}
   return 'default';
+}
+
+/** 切号/页面刷新后官方深色渲染可能晚于 CDP 首次就绪检查，有限重试避免主题永久丢失 */
+async function applyThemeByCdpWithNotReadyRetry(id, options) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      return await applyThemeByCdp(id, options);
+    } catch (e) {
+      const notReady = /官方深色主题尚未就绪/.test(String(e && e.message || ''));
+      if (!notReady || attempt === 3) throw e;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+  }
+}
+async function applyThemeWithNotReadyRetry() {
+  return applyThemeByCdpWithNotReadyRetry(readSavedThemeId(), { automatic: true });
 }
 
 /** 恢复已保存的主题（CDP 连接/页面刷新后调用）：读取 current-theme.json 重新应用，保证深浅色在重启/刷新后仍生效 */
@@ -12608,7 +12718,13 @@ async function restoreSavedTheme() {
   const scheduleCfg = typeof themeSchedule !== 'undefined' ? themeSchedule.read() : { enabled: false };
   if (PROFILE.capabilities.nativeComposer) {
     if (scheduleCfg.enabled) {
-      await applyScheduledThemeTick(false);
+      const tick = await applyScheduledThemeTick(false, { restore: true });
+      if (tick && tick.overridden) {
+        const saved = readSavedThemeId();
+        if (saved === 'system' || saved === 'default' || saved === 'dark') {
+          await applyThemeByCdp(saved, { automatic: true, nativeOnly: true });
+        }
+      }
       startThemeSchedulePolling();
       return;
     }
@@ -12623,11 +12739,14 @@ async function restoreSavedTheme() {
     return;
   }
   if (scheduleCfg.enabled) {
-    await applyScheduledThemeTick(false);
+    const tick = await applyScheduledThemeTick(false, { restore: true });
+    if (tick && tick.overridden) {
+      await applyThemeByCdp(readSavedThemeId(), { automatic: true });
+    }
     startThemeSchedulePolling();
     return;
   }
-  await applyThemeByCdp(readSavedThemeId(), { automatic: true });
+  await applyThemeWithNotReadyRetry();
 }
 
 /** 应用主题：通过 CDP 注入主题样式。
@@ -12677,9 +12796,10 @@ function loadThemePatches() {
   }
 }
 /** 主题附加样式：从 theme-patches.js 热加载，不硬编码在此 */
-function themeExtrasCss(id) {
-  return loadThemePatches().filter((p) => p && (!p.themeId || p.themeId === id) &&
-    (p.setting !== 'textShadow' || themeTextShadow.read())).map((p) => p.css || '').join('');
+function themeExtrasCss(id, glassOn = false) {
+  return loadThemePatches().filter((p) => p && (
+    !p.themeId || p.themeId === id || (glassOn && (p.glass || p.themeId === 'nebula'))
+  ) && (p.setting !== 'textShadow' || themeTextShadow.read())).map((p) => p.css || '').join('');
 }
 
 /** 主题变量别名层：从 theme-vars.js 热加载（官方漏定义/深色值不对的 token 重定向到主题变量）。
@@ -12733,6 +12853,17 @@ function readBackgroundBlur() {
   try {
     if (fs.existsSync(BACKGROUND_BLUR_FILE)) {
       const value = parseFloat(JSON.parse(fs.readFileSync(BACKGROUND_BLUR_FILE, 'utf8')).blur);
+      if (!Number.isNaN(value)) blur = Math.min(1, Math.max(0, value));
+    }
+  } catch (_) {}
+  return blur;
+}
+
+function readSidebarBlur() {
+  let blur = 0;
+  try {
+    if (fs.existsSync(SIDEBAR_BLUR_FILE)) {
+      const value = parseFloat(JSON.parse(fs.readFileSync(SIDEBAR_BLUR_FILE, 'utf8')).blur);
       if (!Number.isNaN(value)) blur = Math.min(1, Math.max(0, value));
     }
   } catch (_) {}
@@ -12912,6 +13043,31 @@ function writeThemeMeta(meta, patch, fallback) {
   return theme;
 }
 
+/** 兜底按文件名在 themes 子目录搜索（兼容旧 build 目录 id 与主题 id 不一致）。 */
+function findThemeImageByFilename(wanted) {
+  try {
+    for (const sub of fs.readdirSync(THEMES_DIR)) {
+      const p = path.join(THEMES_DIR, sub, wanted);
+      if (fs.existsSync(p)) return p;
+    }
+  } catch (_) {}
+  return null;
+}
+
+/** 解析主题图片文件路径；CSS 注入与 /api/theme-wallpaper 共用同一路径口径。 */
+function resolveThemeImagePath(theme, id) {
+  if (!theme || !theme.image) return null;
+  const safeId = String(theme.id || id).replace(/[^A-Za-z0-9_-]/g, '_');
+  const rel = String(theme.image).replace(/^\.\.?[/\\]/, '');
+  const candidates = [
+    path.join(THEMES_DIR, safeId, rel),
+    path.join(THEMES_DIR, safeId, 'background.' + String(theme.image).split('.').pop()),
+    path.join(THEMES_DIR, rel),
+  ];
+  return candidates.find((c) => fs.existsSync(c)) ||
+    findThemeImageByFilename(String(theme.image).split('/').pop().split('\\').pop());
+}
+
 async function applyThemeByCdp(id, options = {}) {
   const nativeOnly = options.nativeOnly === true || PROFILE.capabilities.nativeComposer === true;
   if (!PROFILE.capabilities.theme || (PROFILE.capabilities.themeTakeover === false && !nativeOnly)) throw new Error(`${PROFILE.name} 暂不支持毛玻璃主题`);
@@ -12970,8 +13126,13 @@ async function applyThemeByCdp(id, options = {}) {
   try { const _a = currentAccount(); _accUid = _a ? (_a.rawUid || _a.uid) : null; } catch (_) {}
   const uid = (typeof _accUid === 'string' && _accUid) ? _accUid : null;
   const theme = getTheme(id);
+  const glassStyle = typeof readGlassStyle === 'function'
+    ? effectiveGlassStyle(readGlassStyle(), id)
+    : { enabled: false, scrimOpacity: 0.27, scrimColor: '#000000', scheme: 'dark' };
+  const glassOn = !!(takeoverEnabled && glassStyle.enabled);
+  const baseIsNative = id === 'default' || id === 'dark';
   const colors = (theme && theme.colors) || {};
-  const allCssStr = Object.keys(colors).map((k) => k + ':' + colors[k] + ';').join('');
+  const allCssStr = glassOn && baseIsNative ? '' : Object.keys(colors).map((k) => k + ':' + colors[k] + ';').join('');
   // 局部容器覆盖：对已知硬编码容器追加同层变量（body[data-vscode-theme-name] 提升优先级）
   let localCssStr = '';
   for (const loc of LOCAL_THEME_OVERRIDES) {
@@ -12981,42 +13142,57 @@ async function applyThemeByCdp(id, options = {}) {
     }
     if (parts.length) localCssStr += 'body[data-vscode-theme-name] ' + loc.sel + '{' + parts.join('') + '}';
   }
-  const extrasCss = themeExtrasCss(id);
+  const extrasCss = themeExtrasCss(id, glassOn);
   const isDark = !!(theme && theme.dark);
-  // 背景层：主题里带 video 且文件在时优先视频壁纸（#root 只留蒙版，画面交给 z-index:-1 的
-  // <video> 层，见 wallpaper-video.js）；否则沿用图片方案：#root 背景 = data URL + 容器透明化。
+  // 背景层：独立毛玻璃开启时，壁纸/视频统一取自 themes/nebula/ 背景库，与基础主题解耦；
+  // 蒙版色与浓度来自 glass-style.json。关闭玻璃时沿用基础主题自带背景（若有）。
   let bgCssStr = '';
   let themeVideo = null;
-  if (theme && theme.video) {
+  const bgSourceId = glassOn ? 'nebula' : id;
+  const bgVideoName = glassOn ? (glassStyle.video || 'background.mp4') : (theme && theme.video);
+  if (bgVideoName) {
     try {
-      const videoPath = resolveVideoFile(THEMES_DIR, theme.id || id, theme.video);
-      if (videoPath) {
-        const stat = fs.statSync(videoPath);
-        themeVideo = { path: videoPath, name: String(theme.video), size: stat.size, mtime: stat.mtimeMs };
-      } else {
-        log('[theme] 视频壁纸文件缺失，回落到图片背景: ' + theme.video);
+      const candidates = glassOn ? [glassStyle.video, 'background.mp4', 'background.webm'].filter(Boolean) : [bgVideoName];
+      for (const name of candidates) {
+        const videoPath = resolveVideoFile(THEMES_DIR, bgSourceId, name);
+        if (videoPath) {
+          const stat = fs.statSync(videoPath);
+          themeVideo = { path: videoPath, name: String(name), size: stat.size, mtime: stat.mtimeMs };
+          break;
+        }
       }
     } catch (_) {}
   }
-  if (themeVideo || (theme && theme.image)) {
+  const glassWallpaperPath = glassOn ? path.join(THEMES_DIR, 'nebula', 'background.webp') : null;
+  const hasGlassWallpaper = !!(glassWallpaperPath && fs.existsSync(glassWallpaperPath));
+  if (glassOn || themeVideo || hasGlassWallpaper || (!glassOn && theme && theme.image)) {
     try {
-      // 全局黑色蒙版（默认 0.3，面板主题页可调）：rgba(0,0,0,α) 压在最上层，让背景更沉、文字更可读
-      // 注意：opacity=0 是合法的「关闭蒙版」，不能用 || 兜底（0 会被当成 falsy 变成 0.1）
-      const maskFile = path.join(DATA_DIR, 'mask.json');
-      let mask = 0.3;
-      try {
-        if (fs.existsSync(maskFile)) {
-          const v = parseFloat(JSON.parse(fs.readFileSync(maskFile, 'utf8')).opacity);
-          if (!Number.isNaN(v)) mask = Math.min(1, Math.max(0, v));
-        }
-      } catch (_) {}
+      // 背景蒙版：跟随玻璃模板的蒙版色与浓度（默认黑 0.27，面板可调）；opacity=0 是合法关闭。
+      let mask = 0.27;
+      if (glassOn) mask = glassStyle.scrimOpacity;
+      const scrim = glassOn && typeof scrimGradient === 'function'
+        ? scrimGradient(glassStyle) : 'linear-gradient(rgba(0,0,0,' + mask + '),rgba(0,0,0,' + mask + '))';
+      const tokensCss = glassOn && typeof glassTokensCss === 'function'
+        ? 'body[data-vscode-theme-name]{' + glassTokensCss(glassStyle) + '}' : '';
       const blur = readBackgroundBlur();
       const blurPx = Math.round(blur * MAX_BACKGROUND_BLUR_PX * 10) / 10;
       const blurCss = blurPx > 0
         ? 'backdrop-filter:blur(' + blurPx + 'px);-webkit-backdrop-filter:blur(' + blurPx + 'px);'
         : 'backdrop-filter:none;-webkit-backdrop-filter:none;';
+      // 侧栏模糊独立可调，默认 0（不模糊），与主区背景模糊分开控制
+      const sidebarBlur = typeof readSidebarBlur === 'function' ? readSidebarBlur() : 0;
+      const sidebarBlurPx = Math.round(sidebarBlur *
+        (typeof MAX_SIDEBAR_BLUR_PX !== 'undefined' ? MAX_SIDEBAR_BLUR_PX : 20) * 10) / 10;
+      const sidebarBlurFilter = sidebarBlurPx > 0 ? 'blur(' + sidebarBlurPx + 'px) saturate(1.15)' : 'none';
+      // 浅色玻璃模板降低白色渐变覆盖（dsh 浅色预设 scrim=0），避免把壁纸洗成纯白
+      const lightGlass = glassOn && glassStyle.scheme === 'light';
+      const sideFade = lightGlass ? 14 : 40;
+      const bottomFade = lightGlass ? 18 : 55;
+      const rootBottomFade = lightGlass ? 16 : 50;
       // 容器透明化对图片与视频完全一致：底层是什么都必须能透出来
       const containerCss = [
+        tokensCss,
+        ':root{--wbs-sidebar-blur-filter:' + sidebarBlurFilter + '}',
         'body[data-vscode-theme-name] .teams-container,body[data-vscode-theme-name] .teams-container.is-mac{background:transparent !important;' + blurCss + '}',
         'body[data-vscode-theme-name] [data-view-id]{background:transparent !important}',
         'body[data-vscode-theme-name] .main-content{background:transparent !important}',
@@ -13025,46 +13201,45 @@ async function applyThemeByCdp(id, options = {}) {
         // 输入框区域：毛玻璃背景（用户要求加回：半透明 + 模糊，背景图透出）
         // 注意：聊天页 [class*="input-area-container"] 父容器改为透明（patch-40 处理），
         // 主页 .wb-home-composer 也改为透明（patch-37），毛玻璃只保留在输入框主体 _mainArea（patch-40）。
-        'body[data-vscode-theme-name] [class*="chat-input"]{background:color-mix(in srgb,var(--wb-bg-primary) 40%,transparent) !important;backdrop-filter:blur(20px) saturate(1.15);-webkit-backdrop-filter:blur(20px) saturate(1.15)}',
+        'body[data-vscode-theme-name] [class*="chat-input"]{background:color-mix(in srgb,var(--wbs-glass-base,var(--wb-bg-primary)) 40%,transparent) !important;backdrop-filter:blur(20px) saturate(1.15);-webkit-backdrop-filter:blur(20px) saturate(1.15)}',
         // 主内容区底部渐变保证可读
-        'body[data-vscode-theme-name] [data-view-id=main-content]{background:linear-gradient(180deg,transparent 0 38%,color-mix(in srgb,var(--wb-bg-primary) 55%,transparent) 100%) !important}',
+        'body[data-vscode-theme-name] [data-view-id=main-content]{background:linear-gradient(180deg,transparent 0 38%,color-mix(in srgb,var(--wbs-glass-base,var(--wb-bg-primary)) ' + bottomFade + '%,transparent) 100%) !important}',
       ].join('');
       if (themeVideo) {
-        bgCssStr = videoRootBackground(mask) + containerCss;
+        bgCssStr = typeof videoRootBackground === 'function'
+          ? videoRootBackground(mask, glassOn ? glassStyle.scrimColor : '#000000') + containerCss : containerCss;
       } else {
-        const safeId = String(theme.id || id).replace(/[^A-Za-z0-9_-]/g, '_');
-        const candidates = [
-          path.join(THEMES_DIR, safeId, String(theme.image).replace(/^\.\.?[/\\]/, '')),
-          path.join(THEMES_DIR, safeId, 'background.' + String(theme.image).split('.').pop()),
-          path.join(THEMES_DIR, String(theme.image).replace(/^\.\.?[/\\]/, '')),
-        ];
-        let imgPath = null;
-        for (const c of candidates) {
-          if (fs.existsSync(c)) { imgPath = c; break; }
-        }
-        // 兜底：按文件名在 themes 所有子目录里搜索（兼容旧 build 上传时目录 id 与主题 id 不一致的情况）
-        if (!imgPath) {
-          try {
-            const wanted = String(theme.image).split('/').pop().split('\\').pop();
-            for (const sub of fs.readdirSync(THEMES_DIR)) {
-              const p = path.join(THEMES_DIR, sub, wanted);
-              if (fs.existsSync(p)) { imgPath = p; break; }
-            }
-          } catch (_) {}
-        }
+        // 独立玻璃模式下支持自定义玻璃壁纸（glass-style.json 的 wallpaper 字段指向 WALLPAPERS_DIR 内的文件名），
+        // 未设置则回落到 themes/nebula/background.webp。
+        const customWallpaperName = glassOn && glassStyle.wallpaper
+          ? path.basename(String(glassStyle.wallpaper)).replace(/[^A-Za-z0-9._-]/g, '_') : '';
+        const customWallpaperPath = customWallpaperName ? path.join(WALLPAPERS_DIR, customWallpaperName) : null;
+        const imgPath = glassOn
+          ? (customWallpaperPath && fs.existsSync(customWallpaperPath) ? customWallpaperPath : (hasGlassWallpaper ? glassWallpaperPath : null))
+          : (typeof resolveThemeImagePath === 'function' ? resolveThemeImagePath(theme, id) : null);
         if (imgPath) {
-          const buf = fs.readFileSync(imgPath);
-          const ext = path.extname(imgPath).toLowerCase().replace('.jpeg', '.jpg');
-          const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
-          const dataUrl = 'data:' + mime + ';base64,' + buf.toString('base64');
+          // 通过本地只读图片服务引用壁纸，不在 CSS 里内联数 MB 的 base64：
+          // Chromium 会丢弃超长的 #root 规则，导致壁纸完全应用不上。
+          const imageId = imgPath === customWallpaperPath ? 'custom:' + customWallpaperName : bgSourceId;
+          const wallpaperUrl = 'http://127.0.0.1:' + ACTUAL_PORT +
+            '/api/theme-wallpaper?id=' + encodeURIComponent(imageId) +
+            '&v=' + Math.floor(fs.statSync(imgPath).mtimeMs);
           // WBSS 背景图方案：背景图铺 #root，容器透明 + 半透明毛玻璃让底图透出
-          // 遮罩/半透明度调低（40%/34%/30%）：背景图偏暗时让图更透出，毛玻璃更可见
           bgCssStr = [
             '#root{background:',
-            'linear-gradient(rgba(0,0,0,' + mask + '),rgba(0,0,0,' + mask + ')),',
-            'linear-gradient(90deg,color-mix(in srgb,var(--wb-bg-primary) 40%,transparent) 0 18%,transparent 42%),',
-            'linear-gradient(180deg,transparent 0 58%,color-mix(in srgb,var(--wb-bg-primary) 50%,transparent) 100%),',
-            'var(--wbs-wallpaper-image,url(' + dataUrl + ')) right center / cover no-repeat fixed !important;}',
+            scrim + ',',
+            'linear-gradient(90deg,color-mix(in srgb,var(--wbs-glass-base,var(--wb-bg-primary)) ' + sideFade + '%,transparent) 0 18%,transparent 42%),',
+            'linear-gradient(180deg,transparent 0 58%,color-mix(in srgb,var(--wbs-glass-base,var(--wb-bg-primary)) ' + rootBottomFade + '%,transparent) 100%),',
+            'var(--wbs-wallpaper-image,url(' + wallpaperUrl + ')) right center / cover no-repeat fixed !important;}',
+            containerCss,
+          ].join('');
+        } else if (glassOn) {
+          // 未设置壁纸时用玻璃釉色作为纯色背景层
+          bgCssStr = [
+            '#root{background:',
+            scrim + ',',
+            'linear-gradient(90deg,color-mix(in srgb,var(--wbs-glass-base) 40%,transparent) 0 18%,transparent 42%),',
+            'var(--wbs-glass-base) right center / cover no-repeat fixed !important;}',
             containerCss,
           ].join('');
         }
@@ -13102,8 +13277,19 @@ async function applyThemeByCdp(id, options = {}) {
     var WBS_UID = ${JSON.stringify(uid || null)};
     // WorkDaddy 自定义主题已应用标记：theme-patches 里部分规则用 html[data-wbs-theme] 限定
     // 只在 WorkDaddy 内置自定义主题下生效（官方默认主题不激活）。
-    try { h.setAttribute('data-wbs-theme', ${id === 'default' || id === 'dark' ? "'0'" : "'1'"}); } catch (e) {}
+    try { h.setAttribute('data-wbs-theme', ${baseIsNative ? "'0'" : "'1'"}); } catch (e) {}
     try { h.setAttribute('data-wbs-theme-id', ${JSON.stringify(id)}); } catch (e) {}
+    // 独立毛玻璃标记：与基础主题完全解耦，所有玻璃补丁按此标记生效；
+    // data-wbs-glass-scheme 供浅色模板切换文字色/阴影/高光边框。
+    try {
+      if (${glassOn ? 'true' : 'false'}) {
+        h.setAttribute('data-wbs-glass', '1');
+        h.setAttribute('data-wbs-glass-scheme', ${JSON.stringify(glassStyle.scheme === 'light' ? 'light' : 'dark')});
+      } else {
+        h.removeAttribute('data-wbs-glass');
+        h.removeAttribute('data-wbs-glass-scheme');
+      }
+    } catch (e) {}
     // 联动 WorkBuddy 原生主题（源码 theme.ts ThemeManager + legacy-appearance-mode-storage）：
     // 1) 写 localStorage 'agent-ui-theme'（ThemeManager.saveTheme 同款结构），reload/重启后 WorkBuddy 自己恢复该主题；
     // 2) 写 'workbuddy.appearance.lastApplied'（getInitialTheme 优先读它，避免残留旧外观覆盖我们的配置）；
@@ -13254,7 +13440,7 @@ async function applyThemeByCdp(id, options = {}) {
       wbsSyncNativeTheme(mode);
       return true;
     }
-    if (${takeoverEnabled || options.release || nativeOnly ? 'true' : 'false'}) wbsPrepareNativeAppearance(${JSON.stringify(id === 'nebula' || nativeOnly ? 'dark' : 'light')});
+    if (${takeoverEnabled || options.release || nativeOnly ? 'true' : 'false'}) wbsPrepareNativeAppearance(${JSON.stringify(nativeOnly ? 'light' : (isDark ? 'dark' : 'light'))});
     if (${options.release || nativeOnly ? 'true' : 'false'}) {
       wbsClearNativeCustomCss();
         // 清掉特殊皮肤缓存；外观快照留给 releaseThemeByCdp 立即恢复。
@@ -13263,7 +13449,7 @@ async function applyThemeByCdp(id, options = {}) {
         } catch (_) {}
     }
     var s = document.getElementById('wbs-theme-style');
-    if (${id === 'default' || id === 'dark' ? 'true' : 'false'}) {
+    if (${baseIsNative && !glassOn ? 'true' : 'false'}) {
       if (s) s.remove();
       // 原生浅色/深色只同步官方外观，不注入 WorkDaddy 色板和壁纸。
       h.classList.toggle('cb-dark', ${isDark ? 'true' : 'false'});
@@ -13285,8 +13471,8 @@ async function applyThemeByCdp(id, options = {}) {
       }
       // 注入自定义色板（body 层覆盖，同优先级后插入胜出）+ 变量别名层（官方漏定义 token 重定向）
       var css = 'body[data-vscode-theme-name]{' + ${JSON.stringify(allCssStr)} + '}' +
-        ${JSON.stringify(localCssStr)} +
-        ${JSON.stringify(themeVarsCss(isDark, id))} +
+        ${JSON.stringify(glassOn && baseIsNative ? '' : localCssStr)} +
+        ${JSON.stringify(glassOn && baseIsNative ? '' : themeVarsCss(isDark, id))} +
         ${JSON.stringify(extrasCss)} + ${JSON.stringify(bgCssStr)};
       var st = s || document.createElement('style');
       st.id = 'wbs-theme-style';
@@ -15331,6 +15517,15 @@ function handleApi(req, res) {
       });
   }
 
+  if (req.method === 'GET' && p === '/api/model-quota/all') {
+    return modelQuotaService.resolveAllAccounts()
+      .then((result) => json(res, 200, { ok: true, ...result }))
+      .catch((error) => {
+        log('[quota] 全账号额度查询失败: ' + String(error && error.message || error || '').slice(0, 200));
+        return json(res, 502, { ok: false, accounts: [], error: '全账号额度查询失败' });
+      });
+  }
+
   if (req.method === 'POST' && p === '/api/accounts/refresh-tokens') {
     return refreshAllAccountTokensOnPanelOpen()
       .then((result) => json(res, 200, result))
@@ -16012,6 +16207,47 @@ function handleApi(req, res) {
     }
   }
 
+  // 只读主题壁纸图：供渲染进程 CSS background-image 引用，避免超长 data URL 被 Chromium 丢弃。
+  // 仅返回 THEMES_DIR 内的图片文件，按魔数给出 MIME，无敏感信息。
+  if (req.method === 'GET' && p === '/api/theme-wallpaper') {
+    const imageId = String(url.searchParams.get('id') || readSavedThemeId() || '');
+    let imgPath = null;
+    let allowedRoot = path.resolve(THEMES_DIR);
+    if (imageId.startsWith('custom:')) {
+      const safeName = path.basename(imageId.slice(7)).replace(/[^A-Za-z0-9._-]/g, '_');
+      imgPath = path.join(WALLPAPERS_DIR, safeName);
+      allowedRoot = path.resolve(WALLPAPERS_DIR);
+    } else {
+      const theme = getTheme(imageId);
+      imgPath = resolveThemeImagePath(theme, imageId);
+    }
+    if (!imgPath || !path.resolve(imgPath).startsWith(allowedRoot + path.sep)) {
+      return json(res, 404, { ok: false, error: '当前主题没有背景图' });
+    }
+    try {
+      const stat = fs.statSync(imgPath);
+      const head = Buffer.alloc(12);
+      const fd = fs.openSync(imgPath, 'r');
+      try { fs.readSync(fd, head, 0, 12, 0); } finally { fs.closeSync(fd); }
+      const mime = imageMimeFromMagic(head) || 'image/webp';
+      const headers = {
+        'Content-Type': mime, 'Content-Length': stat.size,
+        'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+      };
+      if (res.__wbsCorsOrigin) { headers['Access-Control-Allow-Origin'] = res.__wbsCorsOrigin; headers.Vary = 'Origin'; }
+      if (res.destroyed) return;
+      res.writeHead(200, headers);
+      const stream = fs.createReadStream(imgPath);
+      res.on('close', () => stream.destroy());
+      stream.on('error', () => res.destroy());
+      stream.pipe(res);
+      return;
+    } catch (e) {
+      if (!res.headersSent) json(res, 404, { ok: false, error: '背景图不可读' });
+      return;
+    }
+  }
+
   // 视频壁纸（毛玻璃主题的背景层，方案见 scripts/wallpaper-video.js）
   // GET    /api/theme-video?id=<主题 id>[&v=<mtime>]  字节流；渲染进程 fetch 成 blob 交给 <video>
   // POST   /api/theme-video/upload?id=<主题 id>      裸流上传，落盘 themes/<id>/background.<mp4|webm>
@@ -16142,6 +16378,8 @@ function handleApi(req, res) {
         if (!m) return json(res, 400, { ok: false, error: '图片必须是 PNG/JPEG/WebP base64' });
         const buf = Buffer.from(m[2], 'base64');
         if (buf.length > 10 * 1024 * 1024) return json(res, 400, { ok: false, error: '图片不能超过 10MB' });
+        // 自定义壁纸库统一以 .webp 命名，按魔数拒绝非 WebP 内容，避免错标 MIME
+        if (imageMimeFromMagic(buf) !== 'image/webp') return json(res, 400, { ok: false, error: '自定义壁纸内容必须是 WebP 格式' });
         fs.mkdirSync(WALLPAPERS_DIR, { recursive: true });
         const name = 'custom-' + Date.now().toString(36) + '.webp';
         fs.writeFileSync(path.join(WALLPAPERS_DIR, name), buf);
@@ -16167,18 +16405,18 @@ function handleApi(req, res) {
     }
   }
 
-  // 背景图全局蒙版透明度（0~1，默认 0.1）：GET 读取、POST 保存并重应用当前主题
+  // 背景图全局蒙版透明度（0~1，默认 0.27）：GET 读取、POST 保存并重应用当前主题
   if (req.method === 'GET' && p === '/api/mask') {
     try {
       const f = path.join(DATA_DIR, 'mask.json');
-      let opacity = 0.1;
+      let opacity = 0.27;
       if (fs.existsSync(f)) {
         const v = parseFloat(JSON.parse(fs.readFileSync(f, 'utf8')).opacity);
         if (!Number.isNaN(v)) opacity = Math.min(1, Math.max(0, v));
       }
       return json(res, 200, { ok: true, opacity });
     } catch (e) {
-      return json(res, 200, { ok: true, opacity: 0.1 });
+      return json(res, 200, { ok: true, opacity: 0.27 });
     }
   }
   if (req.method === 'POST' && p === '/api/mask') {
@@ -16186,7 +16424,7 @@ function handleApi(req, res) {
       try {
         const opacity = Math.min(1, Math.max(0, parseFloat(body.opacity)));
         if (Number.isNaN(opacity)) return json(res, 400, { ok: false, error: 'opacity 必须是数字' });
-        fs.writeFileSync(path.join(DATA_DIR, 'mask.json'), JSON.stringify({ opacity }, null, 2));
+        writeGlassStyle({ scrimOpacity: opacity });
         log('[theme] 背景蒙版透明度 -> ' + opacity);
         // 重应用当前主题使蒙版生效
         const cur = fs.existsSync(path.join(DATA_DIR, 'current-theme.json'))
@@ -16280,6 +16518,30 @@ function handleApi(req, res) {
         return applyThemeByCdp(cur)
           .then((info) => json(res, 200, { ok: true, blur, applied: info.ok }))
           .catch((e) => json(res, 500, { ok: false, error: '模糊设置已保存但应用失败: ' + e.message }));
+      } catch (e) {
+        return json(res, 500, { ok: false, error: e.message });
+      }
+    });
+  }
+
+  // 侧栏毛玻璃模糊程度（0~1，默认 0 即不模糊）：与主区背景模糊分开独立调整。
+  if (req.method === 'GET' && p === '/api/sidebar-blur') {
+    return json(res, 200, { ok: true, blur: readSidebarBlur() });
+  }
+  if (req.method === 'POST' && p === '/api/sidebar-blur') {
+    return readBody(req).then((body) => {
+      try {
+        const blur = Math.min(1, Math.max(0, parseFloat(body && body.blur)));
+        if (Number.isNaN(blur)) return json(res, 400, { ok: false, error: 'blur 必须是数字' });
+        fs.writeFileSync(SIDEBAR_BLUR_FILE, JSON.stringify({ blur }, null, 2));
+        log('[theme] 侧栏毛玻璃模糊程度 -> ' + blur);
+        const cur = fs.existsSync(path.join(DATA_DIR, 'current-theme.json'))
+          ? JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'current-theme.json'), 'utf8')).id
+          : 'default';
+        if (cur === 'default') return json(res, 200, { ok: true, blur, applied: false });
+        return applyThemeByCdp(cur)
+          .then((info) => json(res, 200, { ok: true, blur, applied: info.ok }))
+          .catch((e) => json(res, 500, { ok: false, error: '侧栏模糊设置已保存但应用失败: ' + e.message }));
       } catch (e) {
         return json(res, 500, { ok: false, error: e.message });
       }
@@ -17562,6 +17824,50 @@ function handleApi(req, res) {
   }
 
   // 应用主题（CDP 注入 CSS 变量覆盖）
+  // 独立毛玻璃样式：模板/釉色/蒙版色/明暗，与基础主题完全解耦。
+  if (req.method === 'GET' && p === '/api/glass-style') {
+    if (!PROFILE.capabilities.theme || PROFILE.capabilities.themeTakeover === false) {
+      return json(res, 400, { ok: false, error: '当前客户端不支持毛玻璃主题' });
+    }
+    const saved = readGlassStyle();
+    return json(res, 200, {
+      ok: true,
+      style: saved,
+      effective: effectiveGlassStyle(saved, readSavedThemeId()),
+      templates: Object.values(GLASS_TEMPLATES),
+    });
+  }
+  if (req.method === 'POST' && p === '/api/glass-style') {
+    if (!PROFILE.capabilities.theme || PROFILE.capabilities.themeTakeover === false) {
+      return json(res, 400, { ok: false, error: '当前客户端不支持毛玻璃主题' });
+    }
+    return readBody(req).then((body) => {
+      try {
+        const patch = body && typeof body === 'object' ? { ...body } : {};
+        delete patch.templates;
+        let next = readGlassStyle();
+        if (patch.template && patch.template !== 'custom') {
+          const preset = styleFromTemplate(patch.template, next);
+          if (!preset) return json(res, 400, { ok: false, error: '未知的玻璃模板: ' + patch.template });
+          next = preset;
+          delete patch.template;
+        }
+        const saved = writeGlassStyle({ ...next, ...patch });
+        log('[glass] 独立毛玻璃样式 -> enabled=' + saved.enabled + ' template=' + saved.template +
+          ' color=' + saved.glassColor + ' alpha=' + saved.glassAlpha + ' scheme=' + saved.scheme);
+        const cur = fs.existsSync(path.join(DATA_DIR, 'current-theme.json'))
+          ? JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'current-theme.json'), 'utf8')).id
+          : 'default';
+        return applyThemeByCdp(cur)
+          .then((info) => json(res, 200, {
+            ok: true, style: saved, effective: effectiveGlassStyle(saved, cur), applied: info.ok,
+          }))
+          .catch((e) => json(res, 500, { ok: false, error: '玻璃样式已保存但应用失败: ' + e.message }));
+      } catch (e) {
+        return json(res, 500, { ok: false, error: e.message });
+      }
+    });
+  }
   if (req.method === 'POST' && p === '/api/theme-apply') {
     return readBody(req).then((body) => {
       const id = (body.id || 'default') + '';
@@ -17584,7 +17890,12 @@ function handleApi(req, res) {
               const sched = themeSchedule.read();
               if (sched.enabled) {
                 const resolvedNow = await resolveScheduledThemeWithSystem(sched);
-                themeScheduleOverridePeriod = resolvedNow.period;
+                if (id === resolvedNow.themeId) {
+                  themeScheduleOverridePeriod = null;
+                  lastScheduledThemeKey = resolvedNow.mode + ':' + resolvedNow.period + ':' + resolvedNow.themeId;
+                } else {
+                  themeScheduleOverridePeriod = resolvedNow.period;
+                }
               }
             }
           } catch (_) {}
@@ -17641,6 +17952,9 @@ function handleApi(req, res) {
         const ext = m[1].toLowerCase().replace('jpeg', 'jpg');
         const buf = Buffer.from(m[2], 'base64');
         if (buf.length > 10 * 1024 * 1024) return json(res, 400, { ok: false, error: '图片不能超过 10MB' });
+        const actualMime = imageMimeFromMagic(buf);
+        const actualExt = actualMime === 'image/jpeg' ? 'jpg' : actualMime.slice(6);
+        if (!actualExt || actualExt !== ext) return json(res, 400, { ok: false, error: '图片声明格式与实际内容不一致' });
         const dir = path.join(THEMES_DIR, id);
         fs.mkdirSync(dir, { recursive: true });
         const imageName = 'background.' + ext;
@@ -17662,8 +17976,17 @@ function handleApi(req, res) {
   if (req.method === 'POST' && p === '/api/theme-bg') {
     return readBody(req).then(async (body) => {
       try {
-        const id = String(body.id || '').replace(/[^A-Za-z0-9_-]/g, '_');
-        if (!id) return json(res, 400, { ok: false, error: '缺少 id' });
+        const requestedId = String(body.id || '').replace(/[^A-Za-z0-9_-]/g, '_');
+        if (!requestedId) return json(res, 400, { ok: false, error: '缺少 id' });
+        // 独立毛玻璃开启时，壁纸统一落到 themes/nebula/ 背景库，基础主题保持不变；
+        // 这样在浅色/深色/护眼绿/赛博紫下换壁纸都不会把基础主题改成 nebula。
+        const glassOnForBg = readGlassStyle().enabled && readSessionState().themeTakeoverEnabled !== false;
+        const id = glassOnForBg ? 'nebula' : requestedId;
+        const baseThemeId = glassOnForBg
+          ? (fs.existsSync(path.join(DATA_DIR, 'current-theme.json'))
+            ? JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'current-theme.json'), 'utf8')).id
+            : requestedId)
+          : id;
         let buf = null;
         const wpName = String(body.wallpaper || '');
         const customName = String(body.custom || '');
@@ -17708,13 +18031,13 @@ function handleApi(req, res) {
         }
         // 记录当前主题并应用（reload 后 1.5s 恢复的就是这张新图，不再"切回最早背景图"）
         try {
-          fs.writeFileSync(path.join(DATA_DIR, 'current-theme.json'), JSON.stringify({ id, at: new Date().toISOString() }, null, 2));
+          fs.writeFileSync(path.join(DATA_DIR, 'current-theme.json'), JSON.stringify({ id: baseThemeId, at: new Date().toISOString() }, null, 2));
         } catch (_) {}
         log('[theme] 替换背景图 -> ' + id + '/background.webp (' + buf.length + 'B)');
         // CDP 未连接/应用失败不再判为整体失败：文件已落盘，连接恢复后 restoreSavedTheme 会应用
-        return applyThemeByCdp(id)
-          .then((info) => json(res, 200, { ok: true, image: 'background.webp', applied: !!(info && info.ok), id }))
-          .catch((e) => json(res, 200, { ok: true, image: 'background.webp', applied: false, pending: true, id, warn: '背景已保存，主题将在连接恢复后自动应用' }));
+        return applyThemeByCdp(baseThemeId)
+          .then((info) => json(res, 200, { ok: true, image: 'background.webp', applied: !!(info && info.ok), id: baseThemeId }))
+          .catch((e) => json(res, 200, { ok: true, image: 'background.webp', applied: false, pending: true, id: baseThemeId, warn: '背景已保存，主题将在连接恢复后自动应用' }));
       } catch (e) {
         return json(res, 500, { ok: false, error: e.message });
       }

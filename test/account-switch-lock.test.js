@@ -305,6 +305,7 @@ test('switch lifecycle logging covers request, stage results, failure and termin
   const reload = sliceBetween('async function reloadWorkBuddyPage(', '\nasync function readRendererAccountSnapshot(');
   assert.match(reload, /\[cdp\] 开始刷新 WorkBuddy 页面/);
   assert.match(reload, /\[cdp\] 切号后页面刷新流程结束/);
+  assert.match(reload, /dismissInheritedRateLimitAfterSwitch\(\);[\s\S]{0,400}applyThemeWithNotReadyRetry\(\)/);
   assert.match(reload, /\[cdp\] 刷新 WorkBuddy 页面失败/);
   const automation = sliceBetween('function automationSwitchAccount(', '\nfunction automationNotificationNamespace(');
   assert.match(automation, /\[automation-switch\] 请求自动切号/);

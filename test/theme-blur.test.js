@@ -19,7 +19,7 @@ test('background blur persists as a normalized setting and is applied to the the
 test('theme pane exposes a percentage blur slider and syncs it with the daemon', () => {
   assert.match(inject, /id="wbs-bg-blur-range" min="0" max="100" step="1" value="0"/);
   assert.match(inject, /id="wbs-bg-blur-val">0%/);
-  assert.match(inject, /api\('\/api\/blur'\)/);
+  assert.match(inject, /bindBlurSlider\('#wbs-bg-blur-range', '#wbs-bg-blur-val', '\/api\/blur',/);
   assert.match(inject, /JSON\.stringify\(\{ blur: pct \/ 100 \}\)/);
 });
 
@@ -28,7 +28,7 @@ test('theme pane keeps avatar controls visible and gates wallpaper controls to f
   assert.match(inject, /wbs-avatar-card/);
   assert.match(inject, /<div class="wbs-pcard wbs-wallpaper-card wbs-theme-managed" id="wbs-wallpaper-card" style="display:none">/);
   assert.match(inject, /function syncWallpaperCardVisibility\(themeId\)/);
-  assert.match(inject, /var visible = sessState\.themeTakeover/);
+  assert.match(inject, /var visible = !!\(sessState\.themeTakeover/);
   assert.match(inject, /syncWallpaperCardVisibility\(currentThemeId\)/);
 });
 
@@ -45,5 +45,5 @@ test('theme pane uses the requested blur labels and theme takeover switch', () =
   assert.doesNotMatch(inject, /data-wbs-theme-option=/);
   assert.match(inject, /'毛玻璃': 'Frosted glass'/);
   assert.doesNotMatch(inject, /背景毛玻璃<span class="wbs-blur-hint">0% 不调节背景图<\/span>/);
-  assert.match(inject, /<label class="wbs-blur-label" for="wbs-bg-blur-range">背景毛玻璃<\/label>/);
+  assert.match(inject, /<label class="wbs-blur-label" for="wbs-bg-blur-range">主区毛玻璃/);
 });

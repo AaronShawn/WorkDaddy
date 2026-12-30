@@ -62,13 +62,20 @@ function resolveVideoFile(themesDir, themeId, videoName) {
   return null;
 }
 
-/** 视频壁纸只替换 #root 的背景层：蒙版/渐变/darken 与图片模式保持完全一致。 */
-function videoRootBackground(mask) {
+/** 视频壁纸只替换 #root 的背景层：蒙版/渐变与图片模式保持完全一致；
+ *  scrimColor 支持独立玻璃模板的蒙版色（默认黑色），不写死 rgba(0,0,0,mask)。 */
+function videoRootBackground(mask, scrimColor = '#000000') {
   const m = Math.min(1, Math.max(0, Number.isFinite(mask) ? mask : 0.3));
+  const hex = /^#[0-9a-fA-F]{6}$/.test(String(scrimColor)) ? scrimColor : '#000000';
+  const rgb = [
+    parseInt(hex.slice(1, 3), 16),
+    parseInt(hex.slice(3, 5), 16),
+    parseInt(hex.slice(5, 7), 16),
+  ].join(',');
   return '#root{background:' + [
-    'linear-gradient(rgba(0,0,0,' + m + '),rgba(0,0,0,' + m + '))',
-    'linear-gradient(90deg,color-mix(in srgb,var(--wb-bg-primary) 40%,transparent) 0 18%,transparent 42%)',
-    'linear-gradient(180deg,transparent 0 58%,color-mix(in srgb,var(--wb-bg-primary) 50%,transparent) 100%)',
+    'linear-gradient(rgba(' + rgb + ',' + m + '),rgba(' + rgb + ',' + m + '))',
+    'linear-gradient(90deg,color-mix(in srgb,var(--wbs-glass-base,var(--wb-bg-primary)) 40%,transparent) 0 18%,transparent 42%)',
+    'linear-gradient(180deg,transparent 0 58%,color-mix(in srgb,var(--wbs-glass-base,var(--wb-bg-primary)) 50%,transparent) 100%)',
   ].join(',') + ' !important;}';
 }
 

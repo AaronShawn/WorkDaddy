@@ -7136,13 +7136,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (!sid) { toast('未能识别当前会话 ID，请稍后重试', true, root); return; }
       openQuickExportModal(sid);
     }, true);
-    function openQuickExportModal(sessionId, sessionTitle) {
+    function openQuickExportModal(sessionId, sessionTitle, initialTemplate) {
       var old = document.getElementById('wbs-quick-export-modal');
       if (old) old.remove();
       var state = {
         format: 'html',
-        htmlTemplate: 'matcha-parchment',
-        printTemplate: 'clean-print',
+        htmlTemplate: 'matcha-print',
+        printTemplate: 'matcha-print',
         includeThinking: true,
         includeTools: true,
         redact: true,
@@ -7155,10 +7155,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var saved = JSON.parse(localStorage.getItem('wbs_quick_export_v1') || 'null');
         if (saved && typeof saved === 'object') {
           if (['html', 'pdf', 'docx', 'md', 'json'].indexOf(saved.format) >= 0) state.format = saved.format;
-          if (['matcha-parchment', 'obsidian-editorial', 'aurora-glass', 'swiss-minimal'].indexOf(saved.htmlTemplate) >= 0) state.htmlTemplate = saved.htmlTemplate;
-          if (['clean-print', 'matcha-print', 'academic'].indexOf(saved.printTemplate) >= 0) state.printTemplate = saved.printTemplate;
+          if (['matcha-print', 'matcha-parchment', 'obsidian-editorial', 'aurora-glass', 'swiss-minimal', 'clean-print', 'academic'].indexOf(saved.htmlTemplate) >= 0) state.htmlTemplate = saved.htmlTemplate;
+          if (['matcha-print', 'clean-print', 'academic'].indexOf(saved.printTemplate) >= 0) state.printTemplate = saved.printTemplate;
         }
       } catch (_) {}
+      if (initialTemplate && ['matcha-print', 'matcha-parchment', 'obsidian-editorial', 'aurora-glass', 'swiss-minimal', 'clean-print', 'academic'].indexOf(initialTemplate) >= 0) {
+        state.htmlTemplate = initialTemplate;
+      }
       var mask = document.createElement('div');
       mask.id = 'wbs-quick-export-modal';
       mask.className = 'wbs-modal-mask wbs-usage-modal-mask';
@@ -7172,8 +7175,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var isPrint = state.format === 'pdf' || state.format === 'docx';
         var showTpl = state.format === 'html' || isPrint;
         var tplList = isPrint
-          ? [['clean-print', '简约印刷（默认）'], ['matcha-print', '护眼手账打印版'], ['academic', '学术留白']]
-          : [['matcha-parchment', '护眼手账（默认）'], ['obsidian-editorial', '曜石刊物'], ['aurora-glass', '极光玻璃'], ['swiss-minimal', '瑞士极简']];
+          ? [['matcha-print', '护眼手账打印版（默认）'], ['clean-print', '简约印刷'], ['academic', '学术留白']]
+          : [['matcha-print', '护眼手账打印版（默认）'], ['matcha-parchment', '护眼手账网页版'], ['obsidian-editorial', '曜石刊物'], ['aurora-glass', '极光玻璃'], ['swiss-minimal', '瑞士极简']];
         var fmtList = [['html', 'HTML 网页'], ['pdf', 'PDF 文档'], ['docx', 'Word (.docx)'], ['md', 'Markdown'], ['json', 'JSON']];
         mask.innerHTML =
           '<div class="wbs-modal wbs-qexp-modal" role="dialog" aria-modal="true">' +
@@ -7249,6 +7252,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       render();
       root.appendChild(mask);
     }
+    function hasNativeForkButton(footer) {
+      return !!(footer && footer.querySelector('button[aria-label="从此处开始新对话"], svg[class*="forkActionIcon"]'));
+    }
     function syncForkButtons() {
       if (!sessState.fork) {
         hideForkTooltip();
@@ -7259,7 +7265,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       for (var i = 0; i < footers.length; i++) {
         var footer = footers[i];
         var feedback = footer.querySelector('[class*="assistantFeedback"]');
-        if (!feedback || feedback.querySelector('.wbs-fork-button')) continue;
+        if (!feedback) continue;
+        // WorkBuddy 5.13.2+ ships a native fork button ("从此处开始新对话"); avoid duplicating it.
+        if (hasNativeForkButton(footer)) {
+          var dup = feedback.querySelector('.wbs-fork-button');
+          if (dup) dup.remove();
+          continue;
+        }
+        if (feedback.querySelector('.wbs-fork-button')) continue;
         var frame = footer.closest('.cr-frame[data-cr-frame-id]');
         if (!frame) continue;
         var button = el('button', 'wbs-fork-button');
@@ -10956,7 +10969,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             var p = JSON.parse(raw);
             if (p && typeof p === 'object') {
               if (p.defaultTab === 'token' || p.defaultTab === 'credit' || p.defaultTab === 'live' || p.defaultTab === 'storage') def.defaultTab = p.defaultTab;
-              if (['obsidian-editorial', 'matcha-parchment', 'aurora-glass', 'swiss-minimal'].indexOf(p.exportTemplate) >= 0) def.exportTemplate = p.exportTemplate;
+              if (['matcha-print', 'obsidian-editorial', 'matcha-parchment', 'aurora-glass', 'swiss-minimal', 'clean-print', 'academic'].indexOf(p.exportTemplate) >= 0) def.exportTemplate = p.exportTemplate;
               if (typeof p.account === 'string') def.account = p.account;
               if (typeof p.includeSubagents === 'boolean') def.includeSubagents = p.includeSubagents;
               if (['day', 'week', 'month', 'year', 'cum'].indexOf(p.heatView) >= 0) def.heatView = p.heatView;
@@ -10976,7 +10989,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         } catch (_) {}
       }
       var usagePrefs = loadUsagePrefs();
-      var startTab = (initialTab === 'token' || initialTab === 'credit' || initialTab === 'live') ? initialTab : (['token', 'live'].indexOf(usagePrefs.defaultTab) >= 0 ? usagePrefs.defaultTab : 'credit');
+      var startTab = (initialTab === 'token' || initialTab === 'credit' || initialTab === 'live' || initialTab === 'storage') ? initialTab : (['token', 'live', 'storage'].indexOf(usagePrefs.defaultTab) >= 0 ? usagePrefs.defaultTab : 'credit');
       var mask = document.createElement('div');
       mask.id = 'wbs-token-stats-modal';
       mask.className = 'wbs-modal-mask wbs-usage-modal-mask';
@@ -11243,8 +11256,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             '<em>' + s.pct + '%</em>' +
             '<button type="button" class="wbs-st-exp" data-st-export="' + escAttr(s.sessionId) + '" data-st-title="' + escAttr(s.title || '') + '" title="打开多格式导出（可选保存位置）">导出</button></div>';
         }).join('');
-        var tplOpts = [['matcha-parchment', '护眼手账（默认）'], ['obsidian-editorial', '曜石刊物'], ['aurora-glass', '极光玻璃'], ['swiss-minimal', '瑞士极简']].map(function (it) {
-          return '<option value="' + it[0] + '"' + ((usagePrefs.exportTemplate || 'matcha-parchment') === it[0] ? ' selected' : '') + '>' + it[1] + '</option>';
+        var tplOpts = [['matcha-print', '护眼手账打印版（默认）'], ['matcha-parchment', '护眼手账网页版'], ['obsidian-editorial', '曜石刊物'], ['aurora-glass', '极光玻璃'], ['swiss-minimal', '瑞士极简']].map(function (it) {
+          return '<option value="' + it[0] + '"' + ((usagePrefs.exportTemplate || 'matcha-print') === it[0] ? ' selected' : '') + '>' + it[1] + '</option>';
         }).join('');
         storagePaneEl.innerHTML =
           '<div class="wbs-ctx-hero-grid">' +
@@ -11259,7 +11272,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var tplSel = storagePaneEl.querySelector('[data-st-template]');
         if (tplSel) tplSel.addEventListener('change', function () { usagePrefs.exportTemplate = tplSel.value; saveUsagePrefs({ exportTemplate: tplSel.value }); });
         storagePaneEl.querySelectorAll('[data-st-export]').forEach(function (btn) {
-          btn.addEventListener('click', function () { openQuickExportModal(btn.getAttribute('data-st-export'), btn.getAttribute('data-st-title') || ''); });
+          btn.addEventListener('click', function () { openQuickExportModal(btn.getAttribute('data-st-export'), btn.getAttribute('data-st-title') || '', usagePrefs.exportTemplate || 'matcha-print'); });
         });
       }
       function loadStoragePane(force) {
@@ -11282,7 +11295,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       function downloadSessionDoc(sessionId, format, template, triggerBtn) {
         if (!sessionId) return;
         var fmt = ['html', 'md', 'json'].indexOf(format) >= 0 ? format : 'html';
-        var tpl = template || usagePrefs.exportTemplate || 'matcha-parchment';
+        var tpl = template || usagePrefs.exportTemplate || 'matcha-print';
         var prevText = triggerBtn ? triggerBtn.textContent : '';
         if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = '导出中…'; }
         api('/api/sessions/export-doc/save', {

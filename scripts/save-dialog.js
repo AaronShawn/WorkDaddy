@@ -9,6 +9,7 @@
  * Throws only if the native dialog itself cannot be launched.
  */
 
+const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { execFile } = require('node:child_process');
@@ -28,12 +29,16 @@ function sanitizeFileName(name, fallbackExt = 'html') {
   return cleaned || `workdaddy-export.${fallbackExt}`;
 }
 
-function psEscape(str) {
-  return String(str || '').replace(/'/g, "''");
-}
-
 function osascriptEscape(str) {
   return String(str || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+function ensureExtension(selectedPath, ext) {
+  const raw = String(selectedPath || '').trim();
+  if (!raw || !ext) return { path: raw, modified: false };
+  const suffix = '.' + ext;
+  if (raw.toLowerCase().endsWith(suffix.toLowerCase())) return { path: raw, modified: false };
+  return { path: raw + suffix, modified: true };
 }
 
 function pickSaveFilePath({
@@ -49,20 +54,30 @@ function pickSaveFilePath({
 
   let executable;
   let args;
+  let env = process.env;
   if (platform === 'win32') {
     executable = 'powershell.exe';
+    // Pass all dynamic values via environment variables so quotes/Unicode in session titles
+    // can never break script parsing or execute unexpected PowerShell expressions.
+    env = {
+      ...process.env,
+      WD_DLG_TITLE: String(title || '选择导出保存位置'),
+      WD_DLG_FILTER: String(fmt.winFilter || ''),
+      WD_DLG_EXT: String(fmt.ext || ''),
+      WD_DLG_FILENAME: String(safeName || ''),
+      WD_DLG_INITDIR: String(startDir || ''),
+    };
     const script = [
       '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
       'Add-Type -AssemblyName System.Windows.Forms',
       '$dlg = New-Object System.Windows.Forms.SaveFileDialog',
-      `$dlg.Title = '${psEscape(title)}'`,
-      `$dlg.Filter = '${psEscape(fmt.winFilter)}'`,
-      `$dlg.DefaultExt = '${psEscape(fmt.ext)}'`,
-      `$dlg.FileName = '${psEscape(safeName)}'`,
-      `$dlg.InitialDirectory = '${psEscape(startDir)}'`,
+      '$dlg.Title = $env:WD_DLG_TITLE',
+      '$dlg.Filter = $env:WD_DLG_FILTER',
+      '$dlg.DefaultExt = $env:WD_DLG_EXT',
+      '$dlg.FileName = $env:WD_DLG_FILENAME',
+      '$dlg.InitialDirectory = $env:WD_DLG_INITDIR',
       '$dlg.AddExtension = $true',
       '$dlg.OverwritePrompt = $true',
-      // Ensure dialog pops above Electron window
       '$top = New-Object System.Windows.Forms.Form',
       '$top.TopMost = $true',
       '$top.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen',
@@ -90,7 +105,7 @@ function pickSaveFilePath({
   }
 
   return new Promise((resolve, reject) => {
-    execFile(executable, args, { encoding: 'utf8', timeout: 180000, maxBuffer: 65536, windowsHide: true }, (error, stdout) => {
+    execFile(executable, args, { encoding: 'utf8', env, timeout: 180000, maxBuffer: 65536, windowsHide: true }, (error, stdout) => {
       if (error) {
         if (
           (platform === 'darwin' && /-128/.test(String(error.message || '')))
@@ -100,9 +115,12 @@ function pickSaveFilePath({
         }
         return reject(new Error('无法打开另存为窗口：' + String(error.message || error).slice(0, 120)));
       }
-      let selected = String(stdout || '').replace(/^\uFEFF/, '').trim();
-      if (selected && fmt.ext && !selected.toLowerCase().endsWith('.' + fmt.ext)) {
-        selected += '.' + fmt.ext;
+      const rawSelected = String(stdout || '').replace(/^\uFEFF/, '').trim();
+      const { path: selected, modified } = ensureExtension(rawSelected, fmt.ext);
+      // Guard against silently overwriting an existing file when appending a missing extension
+      // bypassed the OS dialog's overwrite confirmation prompt.
+      if (selected && modified && fs.existsSync(selected)) {
+        return reject(new Error(`目标文件已存在：${path.basename(selected)}。请在文件名中直接包含 .${fmt.ext} 后再保存。`));
       }
       resolve(selected);
     });
@@ -112,5 +130,6 @@ function pickSaveFilePath({
 module.exports = {
   FILTER_MAP,
   sanitizeFileName,
+  ensureExtension,
   pickSaveFilePath,
 };

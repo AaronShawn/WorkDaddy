@@ -49,12 +49,13 @@ function redactText(text, options) {
   replace(/\bAIza[0-9A-Za-z_-]{35,}\b/g, REDACTED);
   replace(/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, REDACTED);
 
-  const quotedRe = new RegExp('(\\b' + ASSIGNMENT_KEY + '\\b\\s*[:=]\\s*)(["\'])([^"\'\\r\\n]{1,1000})\\2', 'gi');
+  const quotedRe = new RegExp('((?:["\'])?\\b' + ASSIGNMENT_KEY + '\\b(?:["\'])?\\s*[:=]\\s*)(["\'])([^"\'\\r\\n]{1,1000})\\2', 'gi');
   replace(quotedRe, (match, prefix, quote) => prefix + quote + REDACTED + quote);
-  const bareRe = new RegExp('(\\b' + ASSIGNMENT_KEY + '\\b\\s*[:=]\\s*)(?!["\'\\[])(?!Bearer\\b|REDACTED\\b)([^\\s"\',;{}()\\[\\]]{4,})', 'gi');
+  const bareRe = new RegExp('((?:["\'])?\\b' + ASSIGNMENT_KEY + '\\b(?:["\'])?\\s*[:=]\\s*)(?!["\'\\[])(?!Bearer\\b|REDACTED\\b)([^\\s"\',;{}()\\[\\]]{4,})', 'gi');
   replace(bareRe, (match, prefix) => prefix + REDACTED);
 
   if (opts.maskPaths === true) {
+    replace(/([A-Za-z]:\\\\Users\\\\)[^\\/\s"'<>|:*?]+/gi, (m, prefix) => prefix + '<user>');
     replace(/([A-Za-z]:\\Users\\)[^\\/\s"'<>|:*?]+/gi, (m, prefix) => prefix + '<user>');
     replace(/([A-Za-z]:\/Users\/)[^/\s"'<>|:*?]+/gi, (m, prefix) => prefix + '<user>');
     replace(/(\/Users\/)[^/\s"'<>]+/g, (m, prefix) => prefix + '<user>');
@@ -73,13 +74,29 @@ function redactText(text, options) {
 
 function makeRedactor(options) {
   const opts = options || {};
-  if (opts.redact === false) return (value) => String(value == null ? '' : value);
-  return (value) => redactText(value, {
-    maskPaths: opts.maskPaths === true,
-    maskContacts: opts.maskContacts === true || opts.maskPii === true,
-    maskEmails: opts.maskEmails === true,
-    maskPhones: opts.maskPhones === true,
-  }).text;
+  const shouldRedactSecrets = opts.redact !== false;
+  const shouldMaskPaths = opts.maskPaths === true;
+  if (!shouldRedactSecrets && !shouldMaskPaths && !opts.maskContacts && !opts.maskPii && !opts.maskEmails && !opts.maskPhones) {
+    return (value) => String(value == null ? '' : value);
+  }
+  return (value) => {
+    let out = String(value == null ? '' : value);
+    if (shouldRedactSecrets) {
+      out = redactText(out, {
+        maskPaths: shouldMaskPaths,
+        maskContacts: opts.maskContacts === true || opts.maskPii === true,
+        maskEmails: opts.maskEmails === true,
+        maskPhones: opts.maskPhones === true,
+      }).text;
+    } else if (shouldMaskPaths) {
+      out = out.replace(/([A-Za-z]:\\\\Users\\\\)[^\\/\s"'<>|:*?]+/gi, '$1<user>')
+        .replace(/([A-Za-z]:\\Users\\)[^\\/\s"'<>|:*?]+/gi, '$1<user>')
+        .replace(/([A-Za-z]:\/Users\/)[^/\s"'<>|:*?]+/gi, '$1<user>')
+        .replace(/(\/Users\/)[^/\s"'<>]+/g, '$1<user>')
+        .replace(/(\/home\/)[^/\s"'<>]+/g, '$1<user>');
+    }
+    return out;
+  };
 }
 
 function normalizeTimestamp(value) {
@@ -511,9 +528,14 @@ function parseWorkBuddyTranscript(jsonlPathOrContent, options) {
     if (!source || typeof source !== 'object') return;
     const callId = source.tool_use_id || source.call_id || source.tool_call_id || '';
     let ref = (callId && toolRegistry.get(callId)) || null;
-    if (!ref) {
+    // Only fall back to a pending tool call when no explicit callId is present,
+    // and restrict the fallback to the current assistant turn to avoid mis-attaching results.
+    if (!ref && !callId && lastAssistantTurn) {
       for (let i = 0; i < allToolRefs.length; i += 1) {
-        if (allToolRefs[i].tool.status === 'pending') { ref = allToolRefs[i]; break; }
+        if (allToolRefs[i].turn === lastAssistantTurn && allToolRefs[i].tool.status === 'pending') {
+          ref = allToolRefs[i];
+          break;
+        }
       }
     }
     let targetTurn = ref ? ref.turn : lastAssistantTurn;
@@ -561,6 +583,9 @@ function parseWorkBuddyTranscript(jsonlPathOrContent, options) {
   for (const rawLine of lines) {
     const line = rawLine.trim();
     if (!line || line.charCodeAt(0) !== 123) continue;
+    // Deduplicate exact replayed JSONL lines before appending body text or tools.
+    if (seenUsageLines.has(line)) continue;
+    seenUsageLines.add(line);
     let record;
     try {
       record = JSON.parse(line);
@@ -647,8 +672,7 @@ function parseWorkBuddyTranscript(jsonlPathOrContent, options) {
     }
 
     const usage = normalizeUsage(usageRaw);
-    if (usage && !seenUsageLines.has(line)) {
-      seenUsageLines.add(line);
+    if (usage) {
       modelCallCount += 1;
       totals.input += usage.input;
       totals.output += usage.output;
@@ -837,8 +861,31 @@ function isTableSeparator(line) {
 function splitTableRow(line) {
   let s = String(line || '').trim();
   if (s.charAt(0) === '|') s = s.slice(1);
-  if (s.charAt(s.length - 1) === '|') s = s.slice(0, -1);
-  return s.split('|').map((cell) => cell.trim());
+  if (s.charAt(s.length - 1) === '|' && s.charAt(s.length - 2) !== '\\') s = s.slice(0, -1);
+  const cells = [];
+  let cur = '';
+  let inCode = false;
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    if (ch === '\\' && s[i + 1] === '|') {
+      cur += '|';
+      i += 1;
+      continue;
+    }
+    if (ch === '`') {
+      inCode = !inCode;
+      cur += ch;
+      continue;
+    }
+    if (ch === '|' && !inCode) {
+      cells.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  cells.push(cur.trim());
+  return cells;
 }
 
 function tableAlign(cell) {

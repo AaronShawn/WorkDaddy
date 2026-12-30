@@ -235,7 +235,10 @@ test('all 3 templates build valid docx buffers with distinct accent colors', () 
   assert.ok(matchaDoc.toLowerCase().includes('f3f7ee'));
   assert.ok(matchaDoc.toLowerCase().includes('2b3a26'));
   const fallbackFiles = docxText(buildSessionDocxBuffer(sampleParsed(), { template: 'nonexistent' }));
-  assert.ok(fallbackFiles['word/document.xml'].toString('utf8').toLowerCase().includes('16a34a'));
+  assert.ok(fallbackFiles['word/document.xml'].toString('utf8').toLowerCase().includes('3b6d11'));
+  // Every <w:br/> must be wrapped inside <w:r>...</w:r> to satisfy OOXML schema.
+  assert.ok(!/<\/w:r><w:br\/>/.test(matchaDoc), 'bare <w:br/> must not appear directly inside <w:p>');
+  assert.ok(!/<w:p[^>]*>(?:<w:pPr>.*?<\/w:pPr>)?<w:br\/>/.test(matchaDoc), 'leading bare <w:br/> inside <w:p>');
 });
 
 test('secrets are redacted by default and preserved when redact is false', () => {

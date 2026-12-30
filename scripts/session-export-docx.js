@@ -62,9 +62,9 @@ const TEMPLATE_STYLES = {
     hAnsi: 'Segoe UI',
     eastAsia: 'Microsoft YaHei',
     mono: 'Consolas',
-    bodySize: 21,
-    codeSize: 18,
-    titleSize: 44,
+    bodySize: 22,
+    codeSize: 19,
+    titleSize: 40,
   },
   academic: {
     accent: '1f2937',
@@ -87,7 +87,7 @@ const TEMPLATE_STYLES = {
   },
 };
 
-const DEFAULT_TEMPLATE = 'clean-print';
+const DEFAULT_TEMPLATE = 'matcha-print';
 
 let activeTemplateStyle = TEMPLATE_STYLES[DEFAULT_TEMPLATE];
 
@@ -124,7 +124,7 @@ function run(text, opts) {
   const rPr = [];
   if (o.mono) {
     const m = o.mono === true ? 'Consolas' : String(o.mono);
-    rPr.push('<w:rFonts w:ascii="' + m + '" w:hAnsi="' + m + '" w:eastAsia="' + m + '"/>');
+    rPr.push('<w:rFonts w:ascii="' + m + '" w:hAnsi="' + m + '" w:eastAsia="' + activeTemplateStyle.eastAsia + '"/>');
   } else {
     const f = activeTemplateStyle;
     rPr.push('<w:rFonts w:ascii="' + f.ascii + '" w:hAnsi="' + f.hAnsi + '" w:eastAsia="' + f.eastAsia + '"/>');
@@ -145,6 +145,8 @@ function para(innerXml, opts) {
   if (o.style) pPr.push('<w:pStyle w:val="' + o.style + '"/>');
   if (o.keepNext) pPr.push('<w:keepNext/>');
   if (o.keepLines) pPr.push('<w:keepLines/>');
+  if (o.widowControl !== false) pPr.push('<w:widowControl/>');
+  if (o.tabs) pPr.push(o.tabs);
   if (o.border) pPr.push('<w:pBdr>' + o.border + '</w:pBdr>');
   if (o.shading) pPr.push('<w:shd w:val="clear" w:color="auto" w:fill="' + o.shading + '"/>');
   if (o.spacing) pPr.push('<w:spacing ' + o.spacing + '/>');
@@ -176,13 +178,17 @@ function fieldXml(instr, placeholder, T, size) {
 /* Formatting helpers                                                  */
 /* ------------------------------------------------------------------ */
 
+function brXml() {
+  return '<w:r><w:br/></w:r>';
+}
+
 function formatTimestamp(isoOrMs) {
   const ms = typeof isoOrMs === 'number' ? isoOrMs : Date.parse(isoOrMs || '');
   if (!Number.isFinite(ms) || !ms) return '';
   const d = new Date(ms);
   const pad = (n) => String(n).padStart(2, '0');
-  return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate())
-    + ' ' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ':' + pad(d.getUTCSeconds()) + ' UTC';
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+    + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
 }
 
 function formatInt(value) {
@@ -203,15 +209,29 @@ function truncate(text, limit) {
 
 function makeRedactor(options) {
   const opts = options || {};
-  if (opts.redact === false) return (value) => String(value == null ? '' : value);
+  const shouldRedactSecrets = opts.redact !== false;
+  const shouldMaskPaths = opts.maskPaths === true;
+  if (!shouldRedactSecrets && !shouldMaskPaths && !opts.maskContacts && !opts.maskPii && !opts.maskEmails && !opts.maskPhones) {
+    return (value) => String(value == null ? '' : value);
+  }
   return (value) => {
-    const result = redactText(value, {
-      maskPaths: opts.maskPaths === true,
-      maskContacts: opts.maskContacts === true || opts.maskPii === true,
-      maskEmails: opts.maskEmails === true,
-      maskPhones: opts.maskPhones === true,
-    }).text;
-    return result.replace(/\bBearer\s+(?!\[REDACTED\])[A-Za-z0-9._~+/=-]{4,}/gi, 'Bearer [REDACTED]');
+    let out = String(value == null ? '' : value);
+    if (shouldRedactSecrets) {
+      out = redactText(out, {
+        maskPaths: shouldMaskPaths,
+        maskContacts: opts.maskContacts === true || opts.maskPii === true,
+        maskEmails: opts.maskEmails === true,
+        maskPhones: opts.maskPhones === true,
+      }).text;
+      out = out.replace(/\bBearer\s+(?!\[REDACTED\])[A-Za-z0-9._~+/=-]{4,}/gi, 'Bearer [REDACTED]');
+    } else if (shouldMaskPaths) {
+      out = out.replace(/([A-Za-z]:\\\\Users\\\\)[^\\/\s"'<>|:*?]+/gi, '$1<user>')
+        .replace(/([A-Za-z]:\\Users\\)[^\\/\s"'<>|:*?]+/gi, '$1<user>')
+        .replace(/([A-Za-z]:\/Users\/)[^/\s"'<>|:*?]+/gi, '$1<user>')
+        .replace(/(\/Users\/)[^/\s"'<>]+/g, '$1<user>')
+        .replace(/(\/home\/)[^/\s"'<>]+/g, '$1<user>');
+    }
+    return out;
   };
 }
 
@@ -250,7 +270,7 @@ function inlineRuns(raw, T, opts) {
 
 function inlineWithBreaks(raw, T, opts) {
   const lines = String(raw == null ? '' : raw).replace(/\r\n?/g, '\n').split('\n');
-  return lines.map((line) => inlineRuns(line, T, opts)).join('<w:br/>');
+  return lines.map((line) => inlineRuns(line, T, opts)).join(brXml());
 }
 
 function isTableSeparator(line) {
@@ -261,8 +281,31 @@ function isTableSeparator(line) {
 function splitTableRow(line) {
   let s = String(line || '').trim();
   if (s.charAt(0) === '|') s = s.slice(1);
-  if (s.charAt(s.length - 1) === '|') s = s.slice(0, -1);
-  return s.split('|').map((cell) => cell.trim());
+  if (s.charAt(s.length - 1) === '|' && s.charAt(s.length - 2) !== '\\') s = s.slice(0, -1);
+  const cells = [];
+  let cur = '';
+  let inCode = false;
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    if (ch === '\\' && s[i + 1] === '|') {
+      cur += '|';
+      i += 1;
+      continue;
+    }
+    if (ch === '`') {
+      inCode = !inCode;
+      cur += ch;
+      continue;
+    }
+    if (ch === '|' && !inCode) {
+      cells.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  cells.push(cur.trim());
+  return cells;
 }
 
 function tableAlign(cell) {
@@ -319,7 +362,7 @@ function markdownTableXml(headers, rows, aligns, T) {
     }),
     { width: colWidths[idx], shading: T.accentSoft }
   )).join('');
-  rowsXml.push('<w:tr><w:trPr><w:tblHeader/></w:trPr>' + headerCells + '</w:tr>');
+  rowsXml.push('<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>' + headerCells + '</w:tr>');
   for (const row of rows) {
     const cells = headers.map((_, idx) => cellXml(
       para(inlineWithBreaks(row[idx] || '', T, { size: 19, color: T.ink }), {
@@ -328,7 +371,7 @@ function markdownTableXml(headers, rows, aligns, T) {
       }),
       { width: colWidths[idx] }
     )).join('');
-    rowsXml.push('<w:tr>' + cells + '</w:tr>');
+    rowsXml.push('<w:tr><w:trPr><w:cantSplit/></w:trPr>' + cells + '</w:tr>');
   }
   return tableXml(rowsXml, {
     borderColor: T.hairline,
@@ -344,19 +387,19 @@ function codeBlockXml(code, lang, T) {
   const runs = [];
   if (lang) {
     runs.push(run(String(lang).toUpperCase(), { mono: T.mono, color: T.muted, size: 15, bold: true }));
-    runs.push('<w:br/>');
+    runs.push(brXml());
   }
   lines.forEach((line, idx) => {
-    if (idx > 0) runs.push('<w:br/>');
+    if (idx > 0) runs.push(brXml());
     const cleaned = stripInvalidXml(line);
     if (cleaned) {
-      runs.push('<w:r><w:rPr><w:rFonts w:ascii="' + T.mono + '" w:hAnsi="' + T.mono + '" w:eastAsia="' + T.mono + '"/>'
+      runs.push('<w:r><w:rPr><w:rFonts w:ascii="' + T.mono + '" w:hAnsi="' + T.mono + '" w:eastAsia="' + T.eastAsia + '"/>'
         + '<w:color w:val="' + T.ink + '"/><w:sz w:val="' + T.codeSize + '"/><w:szCs w:val="' + T.codeSize + '"/></w:rPr>'
         + '<w:t xml:space="preserve">' + escapeXml(cleaned) + '</w:t></w:r>');
     }
   });
   const inner = para(runs.join('') || run(' ', { mono: T.mono, size: T.codeSize }), {
-    spacing: 'w:before="0" w:after="0" w:line="260" w:lineRule="auto"',
+    spacing: 'w:before="0" w:after="0" w:line="276" w:lineRule="auto"',
   });
   const cell = cellXml(inner, { width: total, shading: T.codeBg });
   const borders = '<w:tblBorders>'
@@ -438,12 +481,12 @@ function renderMarkdown(markdown, T, opts) {
         quoteLines.push(lines[i].replace(/^\s*>\s?/, ''));
         i += 1;
       }
-      const innerRuns = quoteLines.map((ql) => inlineRuns(ql, T, { size: 19, color: T.muted })).join('<w:br/>');
+      const innerRuns = quoteLines.map((ql) => inlineRuns(ql, T, { size: 20, color: T.muted })).join(brXml());
       out.push(para(innerRuns, {
         border: leftBorder(T.accent, 18, 8),
         shading: T.quoteBg,
         indent: 'w:left="220" w:right="120"',
-        spacing: 'w:before="80" w:after="140" w:line="300" w:lineRule="auto"',
+        spacing: 'w:before="80" w:after="140" w:line="320" w:lineRule="auto"',
       }));
       continue;
     }
@@ -492,9 +535,9 @@ function renderMarkdown(markdown, T, opts) {
       i += 1;
     }
     if (paraLines.length) {
-      const runs = paraLines.map((textLine) => inlineRuns(textLine, T, { size: o.size || 20, color: o.color })).join('<w:br/>');
+      const runs = paraLines.map((textLine) => inlineRuns(textLine, T, { size: o.size || T.bodySize, color: o.color })).join(brXml());
       out.push(para(runs, {
-        spacing: 'w:before="0" w:after="120" w:line="300" w:lineRule="auto"',
+        spacing: 'w:before="0" w:after="120" w:line="336" w:lineRule="auto"',
       }));
     } else {
       i += 1;
@@ -592,22 +635,20 @@ function renderTurnHeader(turn, T, redact) {
   }
   if (turn.model) metaBits.push('模型 ' + redact(turn.model));
   const out = [];
-  out.push(para(runs, {
-    border: leftBorder(T.accent, 24, 10),
-    shading: T.accentLighter,
-    indent: 'w:left="160" w:right="80"',
-    spacing: 'w:before="260" w:after="' + (metaBits.length ? '40' : '140') + '" w:line="300" w:lineRule="auto"',
-    keepNext: true,
-  }));
+  const headerRuns = [
+    run(num, { color: T.accent, bold: true, size: 26 }),
+    run('  ' + roleLabel, { color: T.ink, bold: true, size: 24 }),
+  ];
   if (metaBits.length) {
-    out.push(para(run(metaBits.join(' · '), { color: T.muted, size: 17 }), {
-      border: leftBorder(T.accent, 24, 10),
-      shading: T.accentLighter,
-      indent: 'w:left="160" w:right="80"',
-      spacing: 'w:before="0" w:after="160" w:line="240" w:lineRule="auto"',
-      keepNext: true,
-    }));
+    headerRuns.push(run('   ·   ' + metaBits.join(' · '), { color: T.muted, size: 17 }));
   }
+  out.push(para(headerRuns.join(''), {
+    border: leftBorder(T.accent, 16, 10),
+    indent: 'w:left="140" w:right="60"',
+    spacing: 'w:before="240" w:after="100" w:line="300" w:lineRule="auto"',
+    keepNext: true,
+    keepLines: true,
+  }));
   return out.join('');
 }
 
@@ -650,26 +691,26 @@ function renderTools(tools, T, redact) {
       keepNext: true,
     }
   ));
-  const colWidths = [560, 1700, 900, 3293, 3293];
+  const colWidths = [500, 1800, 850, 3298, 3298];
   const headers = ['#', '工具', '状态', '参数摘要', '输出摘要'];
   const headerCells = headers.map((label, idx) => cellXml(
-    para(run(label, { color: T.ink, bold: true, size: 17 }), {
+    para(run(label, { color: T.ink, bold: true, size: 18 }), {
       spacing: 'w:before="0" w:after="0" w:line="240" w:lineRule="auto"',
     }),
     { width: colWidths[idx], shading: T.accentSoft }
   )).join('');
-  const rowsXml = ['<w:tr><w:trPr><w:tblHeader/></w:trPr>' + headerCells + '</w:tr>'];
+  const rowsXml = ['<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>' + headerCells + '</w:tr>'];
   tools.forEach((tool, idx) => {
     const t = tool && typeof tool === 'object' ? tool : {};
     const st = statusMeta(t.status, T);
     const cells = [
-      para(run(String(idx + 1), { color: T.muted, size: 17 }), { spacing: 'w:before="0" w:after="0" w:line="240" w:lineRule="auto"' }),
-      para(inlineRuns(redact(t.name || 'tool'), T, { size: 17, color: T.ink }), { spacing: 'w:before="0" w:after="0" w:line="240" w:lineRule="auto"' }),
-      para(run(st.label, { color: st.color, bold: true, size: 17 }), { spacing: 'w:before="0" w:after="0" w:line="240" w:lineRule="auto"' }),
+      para(run(String(idx + 1), { color: T.muted, size: 18 }), { spacing: 'w:before="0" w:after="0" w:line="240" w:lineRule="auto"' }),
+      para(inlineRuns(redact(t.name || 'tool'), T, { size: 18, color: T.ink }), { spacing: 'w:before="0" w:after="0" w:line="240" w:lineRule="auto"' }),
+      para(run(st.label, { color: st.color, bold: true, size: 18 }), { spacing: 'w:before="0" w:after="0" w:line="240" w:lineRule="auto"' }),
       para(inlineWithBreaks(truncate(redact(t.argsPreview || ''), MAX_CELL_PREVIEW), T, { size: 16, color: T.muted }), { spacing: 'w:before="0" w:after="0" w:line="240" w:lineRule="auto"' }),
       para(inlineWithBreaks(truncate(redact(t.outputPreview || ''), MAX_CELL_PREVIEW), T, { size: 16, color: T.muted }), { spacing: 'w:before="0" w:after="0" w:line="240" w:lineRule="auto"' }),
     ].map((p, cellIdx) => cellXml(p, { width: colWidths[cellIdx] })).join('');
-    rowsXml.push('<w:tr>' + cells + '</w:tr>');
+    rowsXml.push('<w:tr><w:trPr><w:cantSplit/></w:trPr>' + cells + '</w:tr>');
   });
   out.push(tableXml(rowsXml, {
     borderColor: T.hairline,
@@ -746,18 +787,18 @@ function buildStylesXml(T) {
     + '<w:sz w:val="' + T.bodySize + '"/><w:szCs w:val="' + T.bodySize + '"/>'
     + '<w:lang w:val="en-US" w:eastAsia="zh-CN"/>'
     + '</w:rPr></w:rPrDefault>'
-    + '<w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="300" w:lineRule="auto"/></w:pPr></w:pPrDefault>'
+    + '<w:pPrDefault><w:pPr><w:widowControl/><w:spacing w:after="120" w:line="336" w:lineRule="auto"/></w:pPr></w:pPrDefault>'
     + '</w:docDefaults>'
     + '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>'
     + '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>'
-    + '<w:pPr><w:keepNext/><w:spacing w:before="260" w:after="100" w:line="300" w:lineRule="auto"/><w:outlineLvl w:val="0"/></w:pPr>'
+    + '<w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="280" w:after="100" w:line="300" w:lineRule="auto"/><w:outlineLvl w:val="0"/></w:pPr>'
     + '<w:rPr><w:b/><w:bCs/><w:color w:val="' + T.accent + '"/><w:sz w:val="30"/><w:szCs w:val="30"/></w:rPr></w:style>'
     + '<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>'
-    + '<w:pPr><w:keepNext/><w:spacing w:before="200" w:after="80" w:line="300" w:lineRule="auto"/><w:outlineLvl w:val="1"/></w:pPr>'
-    + '<w:rPr><w:b/><w:bCs/><w:color w:val="' + T.accent + '"/><w:sz w:val="26"/><w:szCs w:val="26"/></w:rPr></w:style>'
+    + '<w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="220" w:after="80" w:line="300" w:lineRule="auto"/><w:outlineLvl w:val="1"/></w:pPr>'
+    + '<w:rPr><w:b/><w:bCs/><w:color w:val="' + T.ink + '"/><w:sz w:val="26"/><w:szCs w:val="26"/></w:rPr></w:style>'
     + '<w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>'
-    + '<w:pPr><w:keepNext/><w:spacing w:before="160" w:after="60" w:line="300" w:lineRule="auto"/><w:outlineLvl w:val="2"/></w:pPr>'
-    + '<w:rPr><w:b/><w:bCs/><w:color w:val="' + T.accent + '"/><w:sz w:val="23"/><w:szCs w:val="23"/></w:rPr></w:style>'
+    + '<w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="160" w:after="60" w:line="300" w:lineRule="auto"/><w:outlineLvl w:val="2"/></w:pPr>'
+    + '<w:rPr><w:b/><w:bCs/><w:color w:val="' + T.ink + '"/><w:sz w:val="23"/><w:szCs w:val="23"/></w:rPr></w:style>'
     + '</w:styles>';
 }
 
@@ -767,18 +808,20 @@ function buildFooterXml(T, options) {
   if (brandPromo) {
     runs.push(run('WorkDaddy · 本地会话归档 · 开源、零依赖、零遥测', {
       color: T.muted,
-      size: 15,
-      letterSpacing: 10,
+      size: 16,
+      letterSpacing: 6,
     }));
-    runs.push(run('    ', { color: T.muted, size: 15 }));
+    runs.push('<w:r><w:tab/></w:r>');
   }
-  runs.push(run('第 ', { color: T.muted, size: 15 }));
-  runs.push(fieldXml('PAGE', '1', T, 15));
-  runs.push(run(' / ', { color: T.muted, size: 15 }));
-  runs.push(fieldXml('NUMPAGES', '1', T, 15));
-  runs.push(run(' 页', { color: T.muted, size: 15 }));
+  runs.push(run('第 ', { color: T.muted, size: 18 }));
+  runs.push(fieldXml('PAGE', '1', T, 18));
+  runs.push(run(' / ', { color: T.muted, size: 18 }));
+  runs.push(fieldXml('NUMPAGES', '1', T, 18));
+  runs.push(run(' 页', { color: T.muted, size: 18 }));
+  const tabsXml = brandPromo ? '<w:tabs><w:tab w:val="right" w:pos="9746"/></w:tabs>' : '';
+  const alignXml = brandPromo ? '<w:jc w:val="left"/>' : '<w:jc w:val="center"/>';
   const paragraph = '<w:p><w:pPr><w:pBdr><w:top w:val="single" w:sz="4" w:space="6" w:color="' + T.hairline + '"/></w:pBdr>'
-    + '<w:jc w:val="center"/><w:spacing w:before="0" w:after="0"/></w:pPr>'
+    + tabsXml + alignXml + '<w:spacing w:before="0" w:after="0"/></w:pPr>'
     + runs.join('') + '</w:p>';
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     + '<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
@@ -808,7 +851,7 @@ function buildDocumentXml(data, options, meta, T, redact) {
     body.push(renderTurnHeader(turn, T, redact));
     const textContent = String(turn.text == null ? '' : turn.text).trim();
     if (textContent) {
-      body.push(renderMarkdown(redact(textContent), T, { size: 20, color: T.ink }));
+      body.push(renderMarkdown(redact(textContent), T, { size: T.bodySize, color: T.ink }));
     }
     if (includeThinking && turn.thinking && String(turn.thinking).trim()) {
       body.push(renderThinking(turn.thinking, T, redact));

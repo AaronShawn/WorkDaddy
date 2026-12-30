@@ -56,36 +56,55 @@ async function renderHtmlToPdfFile(htmlContent, outputPdfPath, options = {}) {
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-pdf-'));
   const tmpHtml = path.join(tmpDir, 'export.html');
+  const tmpPdf = path.join(tmpDir, 'export.pdf');
   const tmpProfile = path.join(tmpDir, 'profile');
-  fs.mkdirSync(tmpProfile, { recursive: true });
-  fs.writeFileSync(tmpHtml, htmlContent, 'utf8');
-  fs.mkdirSync(path.dirname(outputPdfPath), { recursive: true });
-
-  const args = [
-    '--headless=new',
-    '--disable-gpu',
-    '--no-first-run',
-    '--no-default-browser-check',
-    '--disable-extensions',
-    '--disable-background-networking',
-    `--user-data-dir=${tmpProfile}`,
-    '--no-pdf-header-footer',
-    '--print-to-pdf-no-header',
-    `--print-to-pdf=${outputPdfPath}`,
-    toFileUrl(tmpHtml),
-  ];
 
   try {
+    fs.mkdirSync(tmpProfile, { recursive: true });
+    fs.writeFileSync(tmpHtml, htmlContent, 'utf8');
+    fs.mkdirSync(path.dirname(outputPdfPath), { recursive: true });
+
+    const args = [
+      '--headless=new',
+      '--disable-gpu',
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-extensions',
+      '--disable-background-networking',
+      `--user-data-dir=${tmpProfile}`,
+      '--no-pdf-header-footer',
+      '--print-to-pdf-no-header',
+      `--print-to-pdf=${tmpPdf}`,
+      toFileUrl(tmpHtml),
+    ];
+
     await new Promise((resolve, reject) => {
       execFile(browser, args, { timeout: 60000, windowsHide: true }, (error) => {
         if (error) return reject(new Error('PDF 渲染失败：' + String(error.message || error).slice(0, 160)));
         resolve();
       });
     });
-    if (!fs.existsSync(outputPdfPath) || fs.statSync(outputPdfPath).size === 0) {
+
+    if (!fs.existsSync(tmpPdf)) {
       throw new Error('PDF 文件未成功生成');
     }
-    return { ok: true, file: outputPdfPath, bytes: fs.statSync(outputPdfPath).size, browser };
+    const stat = fs.statSync(tmpPdf);
+    if (stat.size < 8) {
+      throw new Error('PDF 文件内容为空');
+    }
+    const fd = fs.openSync(tmpPdf, 'r');
+    const head = Buffer.alloc(5);
+    try {
+      fs.readSync(fd, head, 0, 5, 0);
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (head.toString('ascii') !== '%PDF-') {
+      throw new Error('生成的 PDF 文件头无效');
+    }
+    // Replace destination only after verifying the freshly generated temp PDF.
+    fs.copyFileSync(tmpPdf, outputPdfPath);
+    return { ok: true, file: outputPdfPath, bytes: stat.size, browser };
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }); } catch (_) {}
   }

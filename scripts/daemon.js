@@ -15737,14 +15737,21 @@ function handleApi(req, res) {
     }
   }
 
+  function buildContentDisposition(fileName) {
+    const raw = String(fileName || 'workdaddy-export.html');
+    const asciiFallback = raw.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_').trim() || 'workdaddy-export';
+    const encoded = encodeURIComponent(raw).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+    return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+  }
+
   function buildSessionDocResult(params) {
     const sid = String(params.session || '').trim();
     if (!/^[a-zA-Z0-9_-]{4,120}$/.test(sid)) return { error: '无效的会话 ID', status: 400 };
     const format = ['html', 'pdf', 'docx', 'md', 'json'].includes(params.format) ? params.format : 'html';
     const isPrintFmt = format === 'pdf' || format === 'docx';
-    const rawTpl = params.template || (isPrintFmt ? 'clean-print' : 'matcha-parchment');
+    const rawTpl = params.template || 'matcha-print';
     const template = isPrintFmt
-      ? (['clean-print', 'matcha-print', 'academic'].includes(rawTpl) ? rawTpl : 'clean-print')
+      ? (['clean-print', 'matcha-print', 'academic'].includes(rawTpl) ? rawTpl : 'matcha-print')
       : getTemplateMeta(rawTpl).id;
     const opts = {
       template,
@@ -15773,7 +15780,8 @@ function handleApi(req, res) {
     const officialTitle = String(params.title || '').trim() || lookupOfficialSessionTitle(sid);
     const parsed = parseWorkBuddyTranscript(jsonlPath, officialTitle ? { title: officialTitle } : {});
     if (!parsed.sessionId) parsed.sessionId = sid;
-    const titleSlug = String(parsed.title || sid.slice(0, 12))
+    const rawTitle = opts.redact ? redactText(parsed.title || sid.slice(0, 12), { maskPaths: opts.maskPaths }).text : String(parsed.title || sid.slice(0, 12));
+    const titleSlug = rawTitle
       .replace(/[<>:"/\\|?*\x00-\x1f\s]+/g, '-')
       .replace(/^-+|-+$/g, '')
       .slice(0, 36) || sid.slice(0, 16);
@@ -15797,7 +15805,7 @@ function handleApi(req, res) {
 
   if (req.method === 'GET' && p === '/api/usage/report') {
     const out = buildUsageReportResult(Object.fromEntries(url.searchParams.entries()));
-    res.writeHead(200, { 'Content-Type': out.contentType, 'Content-Disposition': `attachment; filename="${out.fileName}"` });
+    res.writeHead(200, { 'Content-Type': out.contentType, 'Content-Disposition': buildContentDisposition(out.fileName) });
     return res.end(out.content);
   }
 
@@ -15808,7 +15816,7 @@ function handleApi(req, res) {
       let targetPath = '';
       if (params.askPath) {
         targetPath = await pickSaveFilePath({ defaultName: out.fileName, format: out.format, title: '保存 WorkDaddy 用量战报' });
-        if (!targetPath) return json(res, 200, { ok: false, canceled: true });
+        if (!targetPath) return json(res, 200, { ok: true, canceled: true });
         fs.mkdirSync(path.dirname(targetPath), { recursive: true });
         fs.writeFileSync(targetPath, out.content, 'utf8');
       } else {
@@ -15825,8 +15833,8 @@ function handleApi(req, res) {
       templates: EXPORT_TEMPLATES,
       printTemplates: PRINT_TEMPLATES,
       docxTemplates: DOCX_TEMPLATES,
-      defaultTemplate: 'matcha-parchment',
-      defaultPrintTemplate: 'clean-print',
+      defaultTemplate: 'matcha-print',
+      defaultPrintTemplate: 'matcha-print',
       pdfAvailable: !!findBrowserExecutable(),
     });
   }
@@ -15836,13 +15844,13 @@ function handleApi(req, res) {
       const out = buildSessionDocResult(Object.fromEntries(url.searchParams.entries()));
       if (out.error) return json(res, out.status || 400, { ok: false, error: out.error });
       if (out.isBinary) {
-        res.writeHead(200, { 'Content-Type': out.contentType, 'Content-Disposition': `attachment; filename="${out.fileName}"` });
+        res.writeHead(200, { 'Content-Type': out.contentType, 'Content-Disposition': buildContentDisposition(out.fileName) });
         return res.end(out.buffer);
       }
       if (out.isPdf) {
         return json(res, 400, { ok: false, error: 'PDF 导出请使用 POST /api/sessions/export-doc/save' });
       }
-      res.writeHead(200, { 'Content-Type': out.contentType, 'Content-Disposition': `attachment; filename="${out.fileName}"` });
+      res.writeHead(200, { 'Content-Type': out.contentType, 'Content-Disposition': buildContentDisposition(out.fileName) });
       return res.end(out.content);
     } catch (error) {
       return json(res, 500, { ok: false, error: (error && error.message) || '导出文档失败' });
@@ -15857,7 +15865,7 @@ function handleApi(req, res) {
       let targetPath = '';
       if (params.askPath) {
         targetPath = await pickSaveFilePath({ defaultName: out.fileName, format: out.format, title: 'WorkDaddy 快速导出 — 选择保存位置' });
-        if (!targetPath) return json(res, 200, { ok: false, canceled: true });
+        if (!targetPath) return json(res, 200, { ok: true, canceled: true });
         fs.mkdirSync(path.dirname(targetPath), { recursive: true });
       } else {
         const os = require('node:os');

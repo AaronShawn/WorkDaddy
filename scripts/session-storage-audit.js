@@ -58,26 +58,27 @@ function loadSessionMeta(dbPath) {
   return meta;
 }
 
-function walkFiles(dir, out, maxFiles = 60000) {
-  if (out.length >= maxFiles) return;
+function walkFiles(dir, out, maxFiles = 60000, state = { truncated: false }) {
+  if (out.length >= maxFiles) { state.truncated = true; return state; }
   let entries;
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
   } catch (_) {
-    return;
+    return state;
   }
   for (const entry of entries) {
-    if (out.length >= maxFiles) return;
+    if (out.length >= maxFiles) { state.truncated = true; return state; }
     if (entry.isSymbolicLink && entry.isSymbolicLink()) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      walkFiles(full, out, maxFiles);
+      walkFiles(full, out, maxFiles, state);
     } else if (entry.isFile()) {
       let stat;
       try { stat = fs.statSync(full); } catch (_) { continue; }
       out.push({ path: full, name: entry.name, size: stat.size, mtimeMs: stat.mtimeMs });
     }
   }
+  return state;
 }
 
 function classifyFile(relPosix) {
@@ -122,7 +123,7 @@ function auditSessionStorage(options = {}) {
 
   const sessionMeta = loadSessionMeta(dbPath);
   const files = [];
-  walkFiles(projectsDir, files);
+  const walkState = walkFiles(projectsDir, files);
 
   let totalBytes = 0;
   let deletedOrphanBytes = 0;
@@ -245,9 +246,15 @@ function auditSessionStorage(options = {}) {
       duplicateCopyCount += 1;
       if (s.deleted && !existing.hasDeletedCopy) existing.hasDeletedCopy = true;
       if (!s.deleted && existing.deleted) {
-        // Prefer the active non-deleted sessionId as primary export target.
+        // Prefer the active non-deleted copy and adopt its full metadata so age/workspace recommendations match.
         existing.sessionId = s.sessionId;
         existing.deleted = false;
+        existing.workspace = s.workspace;
+        existing.lastModifiedAt = s.lastModifiedAt;
+        existing.ageDays = ageDays;
+        existing.mainBytes = s.mainBytes;
+        existing.subagentBytes = s.subagentBytes;
+        existing.totalBytes = s.totalBytes;
       }
     } else {
       const entry = {
@@ -279,6 +286,8 @@ function auditSessionStorage(options = {}) {
     exists: true,
     totalBytes,
     totalFiles: files.length,
+    scannedFiles: files.length,
+    truncated: walkState.truncated,
     totalSessions: allSessions.length,
     uniqueSessions: dedupedSessions.length,
     totalSizeLabel: formatBytes(totalBytes),

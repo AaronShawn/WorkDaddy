@@ -67,8 +67,8 @@ test('EXPORT_TEMPLATES exposes 4 distinct themes with metadata, palette and logo
     assert.ok(logo.startsWith('<svg ') && logo.endsWith('</svg>'));
     assert.ok(logo.includes('width="40"') && logo.includes('height="40"'));
   }
-  assert.equal(getTemplateMeta('does-not-exist').id, 'matcha-parchment');
-  assert.equal(getTemplateMeta().id, 'matcha-parchment');
+  assert.equal(getTemplateMeta('does-not-exist').id, 'matcha-print');
+  assert.equal(getTemplateMeta().id, 'matcha-print');
 });
 
 test('redactText strips all major credential families and reports count', () => {
@@ -137,6 +137,7 @@ test('parseWorkBuddyTranscript reads JSONL files, skips bad lines and aggregates
   assert.equal(u.role, 'user');
   assert.equal(u.text, '第一问：怎么提速？');
   assert.equal(a.role, 'assistant');
+  assert.equal(a.text, '结论：加索引。', 'exact duplicate assistant line must not duplicate body text');
   assert.equal(a.thinking, '思考 A');
   assert.deepEqual(a.tools, [{ name: 'Read', argsPreview: '{"file_path":"a.js"}', status: 'success', outputPreview: 'file body' }]);
   assert.deepEqual(a.filesChanged, ['a.js']);
@@ -263,7 +264,7 @@ test('exportSessionHtml builds self-contained pages for all 4 templates with str
 test('exportSessionHtml option toggles, fallback template and markdown rendering details', () => {
   const parsed = sampleParsed();
   const html = exportSessionHtml(parsed, { template: 'unknown-id', includeThinking: false, includeTools: false, brandPromo: false });
-  assert.ok(html.includes('wd-tpl-matcha-parchment'));
+  assert.ok(html.includes('wd-tpl-matcha-print'));
   assert.ok(!html.includes('wd-thinking-fold') && !html.includes('wd-tools-fold'));
   assert.ok(!html.includes('<footer class="wd-colophon">'));
   assert.ok(!html.includes('class="wd-masthead"'));
@@ -395,7 +396,7 @@ test('PRINT_TEMPLATES exposes clean-print, matcha-print and academic with clean 
   assert.deepEqual(EXPORT_TEMPLATES.map((t) => t.id), [
     'obsidian-editorial', 'matcha-parchment', 'aurora-glass', 'swiss-minimal',
   ]);
-  assert.equal(getTemplateMeta('unknown-template').id, 'matcha-parchment');
+  assert.equal(getTemplateMeta('unknown-template').id, 'matcha-print');
   const parsed = sampleParsed();
   for (const tpl of PRINT_TEMPLATES) {
     const meta = getTemplateMeta(tpl.id);
@@ -414,4 +415,43 @@ test('PRINT_TEMPLATES exposes clean-print, matcha-print and academic with clean 
   assert.ok(buildTemplateCss('clean-print').includes('#111827') && buildTemplateCss('clean-print').includes('#16a34a'));
   assert.ok(buildTemplateCss('matcha-print').includes('#f3f7ee') && buildTemplateCss('matcha-print').includes('#3b6d11'));
   assert.ok(buildTemplateCss('academic').includes('serif') && buildTemplateCss('academic').includes('border'));
+});
+
+test('redactText masks JSON quoted credentials, escaped Windows paths, and preserves maskPaths when redact=false', () => {
+  const jsonPayload = '{"password":"mySuperSecret","api_key":"abc123456","path":"C:\\\\Users\\\\alice\\\\secret.txt"}';
+  const r = redactText(jsonPayload, { maskPaths: true });
+  assert.ok(!r.text.includes('mySuperSecret'));
+  assert.ok(!r.text.includes('abc123456'));
+  assert.ok(!r.text.includes('alice'));
+  assert.ok(r.text.includes('<user>'));
+});
+
+test('applyToolResult does not steal another tool call when explicit call_id is unmatched', () => {
+  const jsonl = [
+    JSON.stringify({ type: 'function_call', name: 'Read', call_id: 'call_real_1', arguments: '{}' }),
+    JSON.stringify({ type: 'function_call_result', call_id: 'call_orphan_999', output: 'orphan output', is_error: true }),
+  ].join('\n');
+  const parsed = parseWorkBuddyTranscript(jsonl);
+  const readTool = parsed.turns[0].tools.find((t) => t.name === 'Read');
+  assert.equal(readTool.status, 'pending');
+  assert.equal(readTool.outputPreview, '');
+});
+
+test('HTML table parser preserves escaped pipes and pipes inside inline code', () => {
+  const parsed = {
+    ...sampleParsed(),
+    turns: [{
+      index: 1,
+      role: 'assistant',
+      timestamp: '2026-10-13T10:00:00.000Z',
+      text: '| 表达式 | 说明 |\n| :--- | :--- |\n| `a | b` | 或运算 |\n| x \\| y | 转义 |',
+      thinking: '',
+      tools: [],
+      filesChanged: [],
+    }],
+  };
+  const html = exportSessionHtml(parsed, { template: 'matcha-print' });
+  assert.ok(html.includes('或运算'));
+  assert.ok(html.includes('x | y'));
+  assert.ok(html.includes('转义'));
 });

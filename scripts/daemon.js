@@ -185,6 +185,7 @@ const { createModelQuotaService, MODEL_QUOTA_EXHAUST_REASON } = require('./model
 const { scanTokenStatsCached, scanTokenWindow, tokenStatsCacheReady } = require('./token-stats.js');
 const { queryUsageDetail } = require('./usage-detail.js');
 const { createUsageIndex } = require('./usage-index.js');
+const { estimateBreakdownCost, formatMoney, computeSubscriptionRoi } = require('./usage-pricing.js');
 const { classifyCheckinResult, checkinEndpointsForToken } = require('./checkin-result.js');
 const {
   DAY_MS: TOKEN_REFRESH_DAY_MS,
@@ -728,8 +729,8 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.16.0：新增全历史增量 Token 索引（usage-index.sqlite + 后台 Worker）、标题栏常驻上下文胶囊
 //         与活动热力图面板（含子代理开关、全局去重与删文件扣减）。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.16.0';
-const DAEMON_BUILD_ID = 'release-1.16.0-context-viewer-usage-index';
+const DAEMON_VERSION = '1.17.0';
+const DAEMON_BUILD_ID = 'release-1.17.0-context-viewer-analytics-ux';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -15611,9 +15612,24 @@ function handleApi(req, res) {
     const account = url.searchParams.get('account') || '';
     const model = url.searchParams.get('model') || '';
     const summary = USAGE_INDEX.getSummary({ account, model, includeSubagents, accounts });
+    let cost = null;
+    try {
+      const bdAll = USAGE_INDEX.getBreakdown({ range: 'all', account, model, includeSubagents, accounts });
+      const bdToday = USAGE_INDEX.getBreakdown({ range: 'today', account, model, includeSubagents, accounts });
+      const bdMonth = USAGE_INDEX.getBreakdown({ range: 'month', account, model, includeSubagents, accounts });
+      const bdYear = USAGE_INDEX.getBreakdown({ range: 'year', account, model, includeSubagents, accounts });
+      cost = {
+        estimated: true,
+        allTime: estimateBreakdownCost(bdAll.models),
+        today: estimateBreakdownCost(bdToday.models),
+        month: estimateBreakdownCost(bdMonth.models),
+        year: estimateBreakdownCost(bdYear.models),
+      };
+    } catch (_) { cost = null; }
     return json(res, 200, {
       ok: true,
       ...summary,
+      cost,
       currentUid: (curAcct && curAcct.uid) || '',
       accountOptions: accounts.map((a) => ({ uid: a.uid, nickname: a.nickname || '' })),
     });
@@ -15631,6 +15647,17 @@ function handleApi(req, res) {
     return json(res, 200, { ok: true, ...activity });
   }
 
+  if (req.method === 'GET' && p === '/api/usage/day-detail') {
+    const includeSubagents = url.searchParams.get('includeSubagents') !== '0';
+    const detail = USAGE_INDEX.getDayBreakdown({
+      day: url.searchParams.get('day') || '',
+      account: url.searchParams.get('account') || '',
+      model: url.searchParams.get('model') || '',
+      includeSubagents,
+    });
+    return json(res, 200, { ok: true, ...detail });
+  }
+
   if (req.method === 'GET' && p === '/api/usage/breakdown') {
     const accounts = listAccounts(DATA_DIR);
     const includeSubagents = url.searchParams.get('includeSubagents') !== '0';
@@ -15641,7 +15668,9 @@ function handleApi(req, res) {
       includeSubagents,
       accounts,
     });
-    return json(res, 200, { ok: true, ...breakdown });
+    let cost = null;
+    try { cost = estimateBreakdownCost(breakdown.models); } catch (_) { cost = null; }
+    return json(res, 200, { ok: true, ...breakdown, cost });
   }
 
   if (req.method === 'GET' && p === '/api/usage/detail') {

@@ -447,13 +447,50 @@ function createUsageIndex(options = {}) {
     }
   }
 
+  function getDayBreakdown({ day = '', account = '', model = '', includeSubagents = true } = {}) {
+    const cleanDay = String(day || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDay)) return { day: cleanDay, models: [], totals: emptyBucket(), index: getStatus() };
+    const db = openReadDb();
+    if (!db) return { day: cleanDay, models: [], totals: emptyBucket(), index: getStatus() };
+    try {
+      const { where, params } = buildFilterSql({ from: cleanDay, to: cleanDay, account, model, includeSubagents });
+      const rows = db.prepare(`
+        SELECT model,
+          COALESCE(SUM(input), 0) AS input,
+          COALESCE(SUM(output), 0) AS output,
+          COALESCE(SUM(cache_read), 0) AS cache_read,
+          COALESCE(SUM(cache_write), 0) AS cache_write,
+          COALESCE(SUM(calls), 0) AS calls,
+          COALESCE(SUM(cache_over_input), 0) AS cache_over_input
+        FROM daily_usage ${where}
+        GROUP BY model
+      `).all(...params);
+      const totalsRaw = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, calls: 0, cacheOverInput: 0 };
+      const models = rows.map((r) => {
+        const b = finishBucket(r);
+        totalsRaw.input += b.input;
+        totalsRaw.output += b.output;
+        totalsRaw.cacheRead += b.cacheRead;
+        totalsRaw.cacheWrite += b.cacheWrite;
+        totalsRaw.calls += b.calls;
+        totalsRaw.cacheOverInput += b.cacheOverInput;
+        return { model: r.model || '未知模型', ...b };
+      }).sort((a, b) => b.total - a.total);
+      return { day: cleanDay, models, totals: finishBucket(totalsRaw), scope: { account, model, includeSubagents }, index: getStatus() };
+    } catch (_) {
+      closeReadDb();
+      return { day: cleanDay, models: [], totals: emptyBucket(), index: getStatus() };
+    }
+  }
+
   function getContext(sessionId) {
     const id = String(sessionId || '').trim();
-    if (!id) return { available: false, sessionId: '', used: 0, size: 0, pct: null, contextWindow: 0, updatedAt: 0 };
+    if (!id) return { available: false, sessionId: '', used: 0, size: 0, pct: null, contextWindow: 0, updatedAt: 0, sessionCache: null, lastTurnCache: null };
     if (!dbPath || !fs.existsSync(dbPath)) {
-      return { available: false, sessionId: id, used: 0, size: 0, pct: null, contextWindow: 0, updatedAt: 0 };
+      return { available: false, sessionId: id, used: 0, size: 0, pct: null, contextWindow: 0, updatedAt: 0, sessionCache: null, lastTurnCache: null };
     }
     let db;
+    let out = { available: false, sessionId: id, title: '', used: 0, size: 0, rawSize: 0, contextWindow: 0, pct: null, updatedAt: 0, sessionCache: null, lastTurnCache: null };
     try {
       db = new DatabaseSync(dbPath, { readOnly: true });
       db.exec('PRAGMA busy_timeout = 1500;');
@@ -481,7 +518,7 @@ function createUsageIndex(options = {}) {
       } catch (_) {}
       const effectiveSize = size > 0 ? size : (contextWindow > 0 ? contextWindow : 0);
       const pct = effectiveSize > 0 ? Math.min(999, Math.round((used / effectiveSize) * 1000) / 10) : null;
-      return {
+      out = {
         available: found || effectiveSize > 0,
         sessionId: id,
         title,
@@ -491,12 +528,69 @@ function createUsageIndex(options = {}) {
         contextWindow,
         pct,
         updatedAt,
+        sessionCache: null,
+        lastTurnCache: null,
       };
     } catch (_) {
-      return { available: false, sessionId: id, used: 0, size: 0, pct: null, contextWindow: 0, updatedAt: 0 };
+      // Keep default out
     } finally {
       try { db && db.close(); } catch (_) {}
     }
+    // Enrich with dual cache metrics (turn cache vs cumulative session weighted cache) from our own read-only index.
+    const idxDb = openReadDb();
+    if (idxDb) {
+      try {
+        const agg = idxDb.prepare(`
+          SELECT
+            COALESCE(SUM(input), 0) AS input,
+            COALESCE(SUM(output), 0) AS output,
+            COALESCE(SUM(cache_read), 0) AS cache_read,
+            COALESCE(SUM(cache_write), 0) AS cache_write,
+            COUNT(*) AS calls
+          FROM usage_keys
+          WHERE session_id = ? OR parent_session_id = ?
+        `).get(id, id);
+        if (agg && Number(agg.calls) > 0) {
+          const inp = Number(agg.input) || 0;
+          const cr = Number(agg.cache_read) || 0;
+          const outTok = Number(agg.output) || 0;
+          const cw = Number(agg.cache_write) || 0;
+          out.sessionCache = {
+            calls: Number(agg.calls) || 0,
+            input: inp,
+            cacheRead: cr,
+            output: outTok,
+            total: tokenTotal(inp, outTok, cw),
+            hitRate: hitRate(cr, inp),
+          };
+        }
+        const latest = idxDb.prepare(`
+          SELECT model, timestamp, input, output, cache_read, cache_write, is_subagent
+          FROM usage_keys
+          WHERE session_id = ?
+          ORDER BY timestamp DESC
+          LIMIT 1
+        `).get(id);
+        if (latest) {
+          const lInp = Number(latest.input) || 0;
+          const lCr = Number(latest.cache_read) || 0;
+          const lOut = Number(latest.output) || 0;
+          const lCw = Number(latest.cache_write) || 0;
+          out.lastTurnCache = {
+            model: String(latest.model || ''),
+            timestamp: Number(latest.timestamp) || 0,
+            input: lInp,
+            cacheRead: lCr,
+            output: lOut,
+            total: tokenTotal(lInp, lOut, lCw),
+            hitRate: hitRate(lCr, lInp),
+          };
+        }
+      } catch (_) {
+        closeReadDb();
+      }
+    }
+    return out;
   }
 
   function shutdown() {
@@ -517,6 +611,7 @@ function createUsageIndex(options = {}) {
     getSummary,
     getActivity,
     getBreakdown,
+    getDayBreakdown,
     getContext,
     shutdown,
   };

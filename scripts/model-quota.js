@@ -911,8 +911,51 @@ function createModelQuotaService(deps) {
     };
   }
 
+  // 面板账号列表展示所有本机账号的免费模型剩余额度：官方 progress 只按账号 token
+  // 返回免费额度行，未登录账号的凭据保存在本地备份里，按需读取即可查到实时剩余。
+  // 这里只返回官方明确给出的免费额度，不替没有额度行的付费模型估算百分比。
+  async function resolveAllAccountsFreeQuota() {
+    const listAccounts = typeof deps.listAccounts === 'function' ? deps.listAccounts : () => [];
+    const readAnyAccountToken = typeof deps.readAnyAccountToken === 'function'
+      ? deps.readAnyAccountToken
+      : (typeof deps.readAccountToken === 'function' ? deps.readAccountToken : async () => '');
+    const uids = [];
+    try {
+      for (const item of listAccounts() || []) {
+        const uid = String(item && item.uid || '').trim();
+        if (uid && !uids.includes(uid)) uids.push(uid);
+      }
+    } catch (_) {}
+    const accounts = [];
+    for (const uid of uids) {
+      try {
+        const token = String((await readAnyAccountToken(uid)) || '').trim();
+        if (!token) {
+          accounts.push({ uid, models: [], error: '账号凭据不可用' });
+          continue;
+        }
+        const catalog = await loadModelQuotaCatalog(uid, token).catch(() => ({ lines: [], models: [] }));
+        const progressIds = modelQuotaProgressIds(catalog);
+        const records = progressIds.length
+          ? await loadModelQuotaProgress(uid, token, progressIds).catch(() => [])
+          : [];
+        const models = records.map((record) => ({
+          model: (record.models && record.models[0]) || '',
+          remainPercent: record.remainPercent,
+          resetAt: record.resetAt,
+          status: record.status,
+        })).filter((item) => item.model);
+        accounts.push({ uid, models, error: '' });
+      } catch (error) {
+        accounts.push({ uid, models: [], error: (error && error.message) || '额度查询失败' });
+      }
+    }
+    return { accounts };
+  }
+
   return {
     resolve: resolveModelQuotaForCurrentAccount,
+    resolveAllAccounts: resolveAllAccountsFreeQuota,
     saveEstimateForLimit: saveModelQuotaEstimateForLimit,
     modelQuotaWindowTokenTotals,
     resetCaches() {

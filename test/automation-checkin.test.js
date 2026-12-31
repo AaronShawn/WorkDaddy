@@ -387,6 +387,6 @@ test('CodeBuddy international has no check-in badge; profiles with check-in capa
   }
   const syncStart = ui.indexOf('          if (CAPS.checkin !== false && !data.checkinAutomationEnabled');
   assert.ok(syncStart > 0, 'check-in reconciliation must not be gated off for WorkBuddy AI');
-  assert.match(ui.slice(syncStart, syncStart + 200), /api\('\/api\/accounts\/checkin-sync'/);
+  assert.match(ui.slice(syncStart, syncStart + 320), /api\('\/api\/accounts\/checkin-sync'/);
   assert.doesNotMatch(ui, /!WBS_PROFILE_IS_AI && CAPS\.checkin/);
 });

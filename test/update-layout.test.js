@@ -873,7 +873,7 @@ test('portable Windows daemon never checks or applies installer updates', () => 
   const daemon = read('daemon.js');
   assert.match(daemon, /IS_PORTABLE_WIN = IS_WIN && fs\.existsSync\(path\.join\(WORKDADDY_DIR_WIN, 'WorkDaddy\.portable'\)\)/);
   assert.match(daemon, /if \(IS_PORTABLE_WIN && \['\/api\/update-download', '\/api\/update-apply'\]\.includes\(p\)\)/);
-  assert.match(daemon, /if \(!IS_PORTABLE_WIN\) \{\s*setTimeout\(\(\) => \{ checkUpdate\(true\)/);
+  assert.match(daemon, /if \(!IS_PORTABLE_WIN\) \{\s*setTimeout\(\(\) => \{ if \(readUpdatePrefs\(\)\.autoCheckEnabled\) checkUpdate\(true\)/);
   assert.match(daemon, /if \(IS_PORTABLE_WIN\) return Promise\.resolve\(updateState\);/);
 });
 
@@ -1324,7 +1324,8 @@ test('update release selection uses the highest source version and a packaged as
 
 test('about page clears stale update UI when no newer version exists', () => {
   const inject = read('inject.js');
-  const checkStart = inject.indexOf('function checkForUpdate()');
+  const checkMatch = inject.match(/function checkForUpdate\([^)]*\) \{/);
+  const checkStart = checkMatch ? checkMatch.index : -1;
   const logStart = inject.indexOf('\n    function updateLogTimestamp()', checkStart);
   assert.ok(checkStart >= 0 && logStart > checkStart);
   const checkForUpdate = inject.slice(checkStart, logStart);

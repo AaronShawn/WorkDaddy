@@ -821,6 +821,7 @@ const accountBillingRefreshAt = new Map();
 const accountBillingRefreshPending = new Map();
 const ACCOUNT_BILLING_REFRESH_MS = 15 * 1000;
 async function refreshAccountBilling(uid, options = {}) {
+  if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('modelQuota')) return false;
   const accountUid = String(uid || '').trim();
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(accountUid)) return false;
   const nowMs = Date.now();
@@ -1671,6 +1672,7 @@ function checkUpdate(force) {
       try { fs.writeFileSync(UPDATE_CHECK_CACHE, JSON.stringify({ latest: latestCandidate.latest, source: updateState.source, dmgUrl: updateState.dmgUrl, dmgSize: updateState.dmgSize, dmgSha256: updateState.dmgSha256, assetName: updateState.assetName, tagName: updateState.tagName, mirrors: updateState.mirrors, notes: updateState.notes, checkedAt: updateState.checkedAt })); } catch (_) {}
       log(`[update] 检查完成: source=${updateState.source} latest=${latestCandidate.latest} hasUpdate=${updateState.hasUpdate} (current=${DAEMON_VERSION}) mirrors=${updateState.mirrors.length}`);
       updateDebug('check-result', { source: updateState.source, current: DAEMON_VERSION, latest: latestCandidate.latest, hasUpdate: updateState.hasUpdate, assetName: updateState.assetName, assetSize: updateState.dmgSize, assetSha256: updateState.dmgSha256, mirrors: updateState.mirrors.map((mirror) => mirror.id) });
+      try { maybeAutoInstallUpdate(); } catch (_) {}
       return updateState;
     })
     .catch((e) => {
@@ -1728,6 +1730,32 @@ function findReadyUpdateArtifact(expectSha) {
   try { fs.unlinkSync(target); } catch (_) {}
   return null;
 }
+// 自动更新：仅在用户开启「检测到更新自动更新」时，检查到新版本后后台下载并安装。
+let autoUpdateVersion = '';
+function maybeAutoInstallUpdate() {
+  if (IS_LINUX || IS_PORTABLE_WIN) return;
+  if (!updateState.hasUpdate || !updateState.latest) return;
+  if (updateOperationActive()) return;
+  let prefs;
+  try { prefs = readUpdatePrefs(); } catch (_) { return; }
+  if (!prefs.autoInstallEnabled) return;
+  if (autoUpdateVersion === updateState.latest) return;
+  autoUpdateVersion = updateState.latest;
+  log(`[update] 已开启自动更新，开始下载 v${updateState.latest}`);
+  setTimeout(() => {
+    downloadUpdate().then(() => {
+      let stillEnabled = false;
+      try { stillEnabled = readUpdatePrefs().autoInstallEnabled; } catch (_) {}
+      if (!stillEnabled) { log('[update] 自动更新已关闭，跳过安装'); return; }
+      return applyUpdate();
+    }).catch((e) => {
+      autoUpdateVersion = '';
+      setUpdateError(e, '自动更新失败，可重试');
+      log(`[update] 自动更新失败: ${e && e.message ? e.message : e}`);
+    });
+  }, 0);
+}
+
 function downloadUpdate() {
   if (IS_PORTABLE_WIN) return Promise.reject(new Error('便携版请从发布页手动下载新版 ZIP'));
   if (updateDownloadPromise) return updateDownloadPromise;
@@ -5128,11 +5156,13 @@ const CHECKIN_REQUEST_TIMEOUT_MS = 12000;
 // 声明式自动化任务：任务 JSON 只保存步骤，不保存账号 Token；运行时按账号上下文
 // 读取受管备份并把凭据限制在一次 HTTP 请求内。第三方代码执行不在此模块范围内。
 const growthStreakCache = createGrowthStreakCache(async (uid) => {
+  if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('growth')) throw Object.assign(new Error('额外请求已关闭'), { code: 'EXTRA_REQUESTS_DISABLED', status: 403 });
   const raw = readAccountForRequest(uid);
   const auth = raw && raw.auth || {};
   return fetchGrowthStreak(wdCompatAuthToken(auth), { apiHost: PROFILE.apiHost });
 });
 const dailyProgressCache = createDailyProgressCache(async (uid) => {
+  if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('growth')) throw Object.assign(new Error('额外请求已关闭'), { code: 'EXTRA_REQUESTS_DISABLED', status: 403 });
   const raw = readAccountForRequest(uid);
   const auth = raw && raw.auth || {};
   const token = wdCompatAuthToken(auth);
@@ -6578,6 +6608,9 @@ async function syncRefreshedLiveAuth(uid, root, liveSnapshot) {
 }
 
 async function performAccountTokenRefresh(uid, options) {
+  if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('refreshTokens')) {
+    return { root: null, refreshed: false, skipped: true, persisted: false, error: 'extra-requests-disabled', disabled: true };
+  }
   let file;
   let root;
   let stored;
@@ -6708,6 +6741,9 @@ async function performAccountTokenRefresh(uid, options) {
  * 刷新请求限并发，并复用进行中的批次，避免快速开关面板造成 refresh token 风暴。
  */
 async function refreshAllAccountTokensOnPanelOpen() {
+  if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('refreshTokens')) {
+    return { ok: true, total: 0, refreshed: 0, skipped: 0, failed: 0, disabled: true };
+  }
   if (accountTokenRefreshInFlight) return accountTokenRefreshInFlight;
   const task = (async () => {
     const accounts = listAccounts(DATA_DIR);
@@ -10450,6 +10486,30 @@ function writeWorkbuddySettings(settings) {
   replaceFileWithRetry(file, JSON.stringify(settings, null, 2) + '\n');
 }
 
+// 更新偏好保存在 settings.json 的 wbs.update 域：自动检查默认开，自动安装默认关。
+const UPDATE_PREFS_NS = 'update';
+function readUpdatePrefs() {
+  const s = readWorkbuddySettings();
+  const ns = (s.wbs && s.wbs[UPDATE_PREFS_NS] && typeof s.wbs[UPDATE_PREFS_NS] === 'object') ? s.wbs[UPDATE_PREFS_NS] : {};
+  const st = (ns.state && typeof ns.state === 'object') ? ns.state : {};
+  return {
+    autoCheckEnabled: st.autoCheckEnabled !== false,
+    autoInstallEnabled: st.autoInstallEnabled === true,
+  };
+}
+function writeUpdatePrefs(prefs) {
+  const s = readWorkbuddySettings();
+  if (!s.wbs || typeof s.wbs !== 'object') s.wbs = {};
+  const prior = (s.wbs[UPDATE_PREFS_NS] && typeof s.wbs[UPDATE_PREFS_NS] === 'object') ? s.wbs[UPDATE_PREFS_NS] : {};
+  s.wbs[UPDATE_PREFS_NS] = Object.assign({}, prior, {
+    state: {
+      autoCheckEnabled: prefs.autoCheckEnabled !== false,
+      autoInstallEnabled: prefs.autoInstallEnabled === true,
+    },
+  });
+  writeWorkbuddySettings(s);
+}
+
 function buildAskRuleBlock() {
   return ASK_MODE_TAG_START + '\n' + ASK_MODE_RULE + '\n' + ASK_MODE_TAG_END;
 }
@@ -10771,18 +10831,34 @@ async function acSendCurrentInput() {
 // 开关状态 + 短语列表持久化在 ~/.workbuddy/settings.json 的 wbs.session 域（与 noDisturb/autoContinue 同模式）。
 // 默认值：暂存提示词开、快捷短语开（属性缺省即按开处理，保证旧用户全新功能默认可用）。
 const SESS_NS = 'session';
-const SESS_SWITCHES = ['stashEnabled', 'phraseEnabled', 'themeTakeoverEnabled'];
+// 额外请求开关：仅覆盖「自动触发」的外部/官方请求，默认全部开启（保持原有行为）。
+// 手动动作（主动登录、模型连通测试、积分账单查询、手动领取奖励、手动运行自动化）不受开关约束。
+const EXTRA_REQUEST_SWITCHES = [
+  ['refreshTokens', 'extraRefreshTokensEnabled'],
+  ['checkinSync', 'extraCheckinSyncEnabled'],
+  ['automationSchedule', 'extraAutomationScheduleEnabled'],
+  ['automationDiscovery', 'extraAutomationDiscoveryEnabled'],
+  ['credits', 'extraCreditsEnabled'],
+  ['modelQuota', 'extraModelQuotaEnabled'],
+  ['creditRotation', 'extraCreditRotationEnabled'],
+  ['growth', 'extraGrowthEnabled'],
+];
+const EXTRA_REQUEST_STATE_KEYS = EXTRA_REQUEST_SWITCHES.map((item) => item[1]);
+const EXTRA_REQUEST_KEY_BY_FEATURE = Object.fromEntries(EXTRA_REQUEST_SWITCHES.map((item) => [item[0], item[1]]));
+const SESS_SWITCHES = ['stashEnabled', 'phraseEnabled', 'themeTakeoverEnabled'].concat(EXTRA_REQUEST_STATE_KEYS);
 // 首次使用时播种的默认快捷短语（仅一次；用户删除后不再补——seeded 标志已置位，删除即永久生效）
 const SESS_DEFAULT_PHRASES = ['继续执行'];
 let sessionSeedPersistReported = false;
 
 function sessBuild(st, phrases) {
-  return {
+  const out = {
     stashEnabled: st.stashEnabled !== false,
     phraseEnabled: st.phraseEnabled !== false,
     themeTakeoverEnabled: st.themeTakeoverEnabled !== false,
     phrases: Array.isArray(phrases) ? phrases : [],
   };
+  for (const key of EXTRA_REQUEST_STATE_KEYS) out[key] = st[key] !== false;
+  return out;
 }
 function readSessionState() {
   const s = readWorkbuddySettings();
@@ -10815,12 +10891,20 @@ function writeSessionState(state) {
   const s = readWorkbuddySettings();
   const prior = (s.wbs && s.wbs[SESS_NS] && typeof s.wbs[SESS_NS] === 'object') ? s.wbs[SESS_NS] : {};
   if (!s.wbs || typeof s.wbs !== 'object') s.wbs = {};
+  const nextState = { stashEnabled: !!state.stashEnabled, phraseEnabled: !!state.phraseEnabled, themeTakeoverEnabled: state.themeTakeoverEnabled !== false };
+  for (const key of EXTRA_REQUEST_STATE_KEYS) nextState[key] = state[key] !== false;
   s.wbs[SESS_NS] = {
-    state: { stashEnabled: !!state.stashEnabled, phraseEnabled: !!state.phraseEnabled, themeTakeoverEnabled: state.themeTakeoverEnabled !== false },
+    state: nextState,
     phrases: state.phrases || [],
     seeded: prior.seeded !== false, // 保留播种标志（删除默认短语后不回补）
   };
   writeWorkbuddySettings(s);
+}
+// 检查某个「自动触发的额外请求」是否允许：feat 见 EXTRA_REQUEST_SWITCHES。
+function extraRequestEnabled(feat) {
+  const key = EXTRA_REQUEST_KEY_BY_FEATURE[feat];
+  if (!key) return true;
+  try { return readSessionState()[key] !== false; } catch (_) { return true; }
 }
 function setSessionSwitch(name, enabled) {
   if (name === 'themeTakeoverEnabled' && enabled && PROFILE.capabilities.themeTakeover === false) throw new Error('CodeBuddy 暂不支持毛玻璃主题');
@@ -14397,6 +14481,7 @@ async function robustFetchResource(accessToken, body, label) {
  * @param {object} [account] .info 备份中的 account 字段（enterpriseId / type / uid / domain）
  */
 async function fetchCredits(accessToken, account) {
+  if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('credits')) throw Object.assign(new Error('额外请求已关闭'), { code: 'EXTRA_REQUESTS_DISABLED', status: 403 });
   const info = account && typeof account === 'object' ? account : {};
   const enterpriseId = typeof info.enterpriseId === 'string' ? info.enterpriseId.trim() : '';
   const isEnterpriseEdition = typeof info.type === 'string' && ENTERPRISE_EDITIONS.includes(info.type);
@@ -14485,6 +14570,7 @@ async function listDailyUsage(accounts, date = todayStr()) {
 }
 
 async function syncCurrentCreditUsage(uid, accessToken) {
+  if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('credits')) throw Object.assign(new Error('额外请求已关闭'), { code: 'EXTRA_REQUESTS_DISABLED', status: 403 });
   const existing = creditUsageSyncInFlight.get(uid);
   if (existing) return existing;
   const task = (async () => {
@@ -14583,6 +14669,9 @@ function handleApi(req, res) {
   }
 
   if (req.method === 'GET' && p === '/api/automations/discovery') {
+    if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('automationDiscovery')) {
+      return json(res, 403, { ok: false, code: 'EXTRA_REQUESTS_DISABLED', error: '额外请求已关闭' });
+    }
     return automationDiscovery.getCatalog({ force: url.searchParams.get('refresh') === '1' })
       .then(result => json(res, 200, { ok: true, ...result }))
       .catch(error => json(res, 503, { ok: false, error: error.message || '公开任务加载失败' }));
@@ -15431,6 +15520,9 @@ function handleApi(req, res) {
   // the currently logged-in account when the panel asks for a fresh account
   // snapshot; this keeps the optional all-account automation opt-in.
   if (req.method === 'POST' && p === '/api/accounts/checkin-sync') {
+    if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('checkinSync')) {
+      return json(res, 403, { ok: false, code: 'EXTRA_REQUESTS_DISABLED', error: '额外请求已关闭' });
+    }
     return readBody(req).then(async (body) => {
       try {
         if (!PROFILE.capabilities.accounts || PROFILE.capabilities.checkin === false) {
@@ -15509,6 +15601,9 @@ function handleApi(req, res) {
   }
 
   if (req.method === 'GET' && p === '/api/model-quota') {
+    if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('modelQuota')) {
+      return json(res, 403, { ok: false, code: 'EXTRA_REQUESTS_DISABLED', error: '额外请求已关闭' });
+    }
     return modelQuotaService.resolve()
       .then((result) => json(res, 200, { ok: true, ...result }))
       .catch((error) => {
@@ -15518,6 +15613,9 @@ function handleApi(req, res) {
   }
 
   if (req.method === 'GET' && p === '/api/model-quota/all') {
+    if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('modelQuota')) {
+      return json(res, 403, { ok: false, code: 'EXTRA_REQUESTS_DISABLED', error: '额外请求已关闭' });
+    }
     return modelQuotaService.resolveAllAccounts()
       .then((result) => json(res, 200, { ok: true, ...result }))
       .catch((error) => {
@@ -15527,6 +15625,9 @@ function handleApi(req, res) {
   }
 
   if (req.method === 'POST' && p === '/api/accounts/refresh-tokens') {
+    if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('refreshTokens')) {
+      return json(res, 403, { ok: false, code: 'EXTRA_REQUESTS_DISABLED', error: '额外请求已关闭' });
+    }
     return refreshAllAccountTokensOnPanelOpen()
       .then((result) => json(res, 200, result))
       .catch((error) => {
@@ -15654,6 +15755,9 @@ function handleApi(req, res) {
 
   // 查询指定账号的剩余积分（v2 全量资源 Account 汇总）
   if (req.method === 'POST' && p === '/api/credits') {
+    if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('credits')) {
+      return json(res, 403, { ok: false, code: 'EXTRA_REQUESTS_DISABLED', error: '额外请求已关闭' });
+    }
     return readBody(req).then(async (body) => {
       const uid = (body.uid || '').trim();
       if (!uid) return json(res, 400, { ok: false, error: '缺少 uid' });
@@ -15705,6 +15809,9 @@ function handleApi(req, res) {
 
   // 会话完成后的轮换建议：用同一轮新鲜积分段比较所有账号，无法确认全局最早时不建议切换。
   if (req.method === 'POST' && p === '/api/credit-rotation') {
+    if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('creditRotation')) {
+      return json(res, 403, { ok: false, code: 'EXTRA_REQUESTS_DISABLED', error: '额外请求已关闭' });
+    }
     return readBody(req).then(async (body) => {
       const uid = String(body && body.uid || '').trim();
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) return json(res, 400, { ok: false, error: 'uid 格式无效' });
@@ -15901,6 +16008,9 @@ function handleApi(req, res) {
 
   // Read-only daily growth/reward/cat summary. Tokens and upstream payloads stay in the daemon.
   if (req.method === 'POST' && p === '/api/growth/daily-progress') {
+    if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('growth')) {
+      return json(res, 403, { ok: false, code: 'EXTRA_REQUESTS_DISABLED', error: '额外请求已关闭' });
+    }
     return readBody(req).then(async (body) => {
       if (PROFILE.capabilities.growthDaily !== true) return json(res, 400, { ok: false, error: '当前客户端不支持成长任务查询' });
       const accounts = listAccounts(DATA_DIR);
@@ -15938,6 +16048,9 @@ function handleApi(req, res) {
 
   // Read-only per-account continuous activity count; never creates a conversation or changes accounts.
   if (req.method === 'POST' && p === '/api/growth/streak') {
+    if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('growth')) {
+      return json(res, 403, { ok: false, code: 'EXTRA_REQUESTS_DISABLED', error: '额外请求已关闭' });
+    }
     return readBody(req).then(async (body) => {
       const uid = String(body && body.uid || '').trim();
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) return json(res, 400, { ok: false, error: 'uid 格式无效' });
@@ -15996,6 +16109,9 @@ function handleApi(req, res) {
 
   // 查询指定账号今日是否活跃（成长中心热力墙 is_active）
   if (req.method === 'POST' && p === '/api/growth/today-active') {
+    if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('growth')) {
+      return json(res, 403, { ok: false, code: 'EXTRA_REQUESTS_DISABLED', error: '额外请求已关闭' });
+    }
     return readBody(req).then(async (body) => {
       const uid = (body.uid || '').trim();
       if (!uid) return json(res, 400, { ok: false, error: '缺少 uid' });
@@ -18100,6 +18216,27 @@ function handleApi(req, res) {
   if (IS_PORTABLE_WIN && ['/api/update-download', '/api/update-apply'].includes(p)) {
     return json(res, 409, { ok: false, error: '便携版请从发布页手动下载新版 ZIP' });
   }
+  if (req.method === 'GET' && p === '/api/update-settings') {
+    return json(res, 200, { ok: true, ...readUpdatePrefs() });
+  }
+  if (req.method === 'POST' && p === '/api/update-settings') {
+    return readBody(req).then((body) => {
+      const cur = readUpdatePrefs();
+      const next = {
+        autoCheckEnabled: body && typeof body.autoCheckEnabled === 'boolean' ? body.autoCheckEnabled : cur.autoCheckEnabled,
+        autoInstallEnabled: body && typeof body.autoInstallEnabled === 'boolean' ? body.autoInstallEnabled : cur.autoInstallEnabled,
+      };
+      writeUpdatePrefs(next);
+      if (!next.autoInstallEnabled) autoUpdateVersion = '';
+      if (next.autoCheckEnabled && body && body.autoCheckEnabled === true) {
+        setTimeout(() => { if (readUpdatePrefs().autoCheckEnabled) checkUpdate(true).catch(() => {}); }, 1000);
+      }
+      if (next.autoInstallEnabled && updateState.hasUpdate) {
+        try { maybeAutoInstallUpdate(); } catch (_) {}
+      }
+      return json(res, 200, { ok: true, ...next });
+    }).catch((e) => json(res, 400, { ok: false, error: e.message }));
+  }
   if (req.method === 'GET' && p === '/api/update-check') {
     const force = url.searchParams.get('force') === '1';
     return Promise.resolve(checkUpdate(force)).then((st) =>
@@ -18951,6 +19088,7 @@ let automationSchedulerReady = !startupPrefetchPromise;
 function runAutomationSchedules() {
   if (!automationSchedulerReady) return;
   if (PROFILE.capabilities.automations === false) return;
+  if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('automationSchedule')) return;
   const pool = typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled();
   const entries = automationEntriesForTasks(readAutomations(DATA_DIR), pool).filter((entry) => entry.run);
   const tasks = entries.map((entry) => entry.task);
@@ -18974,10 +19112,10 @@ if (PROFILE.kind === 'codebuddy' || PROFILE.kind === 'workbuddy') {
   const limitInitial = setTimeout(() => { scanModelLimits({ force: true }).catch(() => {}); }, 6000);
   if (limitInitial.unref) limitInitial.unref();
 }
-// 自动更新：启动时检查一次（延迟 8s 等网络就绪），之后每 6 小时一次
+// 自动更新：启动时检查一次（延迟 8s 等网络就绪），之后每 6 小时一次；受「自动检查更新」开关控制。
 if (!IS_PORTABLE_WIN) {
-  setTimeout(() => { checkUpdate(true).catch(() => {}); }, 8000);
-  updateTimer = setInterval(() => { checkUpdate(false).catch(() => {}); }, UPDATE_CHECK_INTERVAL);
+  setTimeout(() => { if (readUpdatePrefs().autoCheckEnabled) checkUpdate(true).catch(() => {}); }, 8000);
+  updateTimer = setInterval(() => { if (readUpdatePrefs().autoCheckEnabled) checkUpdate(false).catch(() => {}); }, UPDATE_CHECK_INTERVAL);
   updateTimer.unref && updateTimer.unref();
 }
 

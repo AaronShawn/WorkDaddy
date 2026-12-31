@@ -749,9 +749,13 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         热力图日下钻、实时请求台账、额度续航估算、战报与会话多格式导出（HTML/PDF/DOCX/MD/JSON）与
 //         只读存储体检；修复 Windows 批处理中文注释乱码执行、安装器静默安装弹窗挂起与卸载器注册表
 //         双花括号错键导致「应用和功能」卸载失效的问题。
+// 1.17.1：修复 issue #60 性能问题——面板毛玻璃单层化（仅 panel::before 一层实时模糊，卡片/开关/下拉
+//         触发器不再嵌套 backdrop-filter，切页/滚动/拖拽期间临时关闭模糊）、主页面滚动去掉每帧布局读取、
+//         body/下拉/免打扰/自动继续监听合并与过滤、隐藏或非激活页停止轮询、i18n 中文界面不挂载观察器；
+//         同步升级内置 Node 26.15.1 / ws 8.23.4 与前端库（React 19.3.1、DOMPurify 3.5.3、marked 18.4.5 等）。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.17.0';
-const DAEMON_BUILD_ID = 'release-1.17.0-usage-export-ui-fixes';
+const DAEMON_VERSION = '1.17.1';
+const DAEMON_BUILD_ID = 'release-1.17.1-panel-perf-deps';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.

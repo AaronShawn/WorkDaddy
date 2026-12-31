@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const pricing = require('../scripts/usage-pricing');
-const report = require('../scripts/usage-report');
+const report = require('../scripts/usage-share-report');
 
 function richData(overrides = {}) {
   return {

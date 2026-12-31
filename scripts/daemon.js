@@ -743,8 +743,8 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         标题栏上下文胶囊与活动热力图，并优化后台同步与 JSONL 解析开销；兼容 WorkBuddy 5.14.1+
 //         macOS 开发模式 CDP 启动与 dev 认证文件（issue #47/#48）。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.19.0';
-const DAEMON_BUILD_ID = 'release-1.19.0-context-viewer-reports-export';
+const DAEMON_VERSION = '1.17.0';
+const DAEMON_BUILD_ID = 'release-1.17.0-usage-export-ui-fixes';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -5165,13 +5165,11 @@ const CHECKIN_REQUEST_TIMEOUT_MS = 12000;
 // 声明式自动化任务：任务 JSON 只保存步骤，不保存账号 Token；运行时按账号上下文
 // 读取受管备份并把凭据限制在一次 HTTP 请求内。第三方代码执行不在此模块范围内。
 const growthStreakCache = createGrowthStreakCache(async (uid) => {
-  if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('growth')) throw Object.assign(new Error('额外请求已关闭'), { code: 'EXTRA_REQUESTS_DISABLED', status: 403 });
   const raw = readAccountForRequest(uid);
   const auth = raw && raw.auth || {};
   return fetchGrowthStreak(wdCompatAuthToken(auth), { apiHost: PROFILE.apiHost });
 });
 const dailyProgressCache = createDailyProgressCache(async (uid) => {
-  if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('growth')) throw Object.assign(new Error('额外请求已关闭'), { code: 'EXTRA_REQUESTS_DISABLED', status: 403 });
   const raw = readAccountForRequest(uid);
   const auth = raw && raw.auth || {};
   const token = wdCompatAuthToken(auth);
@@ -6617,9 +6615,6 @@ async function syncRefreshedLiveAuth(uid, root, liveSnapshot) {
 }
 
 async function performAccountTokenRefresh(uid, options) {
-  if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('refreshTokens')) {
-    return { root: null, refreshed: false, skipped: true, persisted: false, error: 'extra-requests-disabled', disabled: true };
-  }
   let file;
   let root;
   let stored;
@@ -14490,7 +14485,6 @@ async function robustFetchResource(accessToken, body, label) {
  * @param {object} [account] .info 备份中的 account 字段（enterpriseId / type / uid / domain）
  */
 async function fetchCredits(accessToken, account) {
-  if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('credits')) throw Object.assign(new Error('额外请求已关闭'), { code: 'EXTRA_REQUESTS_DISABLED', status: 403 });
   const info = account && typeof account === 'object' ? account : {};
   const enterpriseId = typeof info.enterpriseId === 'string' ? info.enterpriseId.trim() : '';
   const isEnterpriseEdition = typeof info.type === 'string' && ENTERPRISE_EDITIONS.includes(info.type);
@@ -14579,7 +14573,6 @@ async function listDailyUsage(accounts, date = todayStr()) {
 }
 
 async function syncCurrentCreditUsage(uid, accessToken) {
-  if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('credits')) throw Object.assign(new Error('额外请求已关闭'), { code: 'EXTRA_REQUESTS_DISABLED', status: 403 });
   const existing = creditUsageSyncInFlight.get(uid);
   if (existing) return existing;
   const task = (async () => {
@@ -14637,6 +14630,7 @@ function decryptLegacyExport(b64, password) {
   return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
 }
 
+const usageSummaryCostCache = new Map();
 function handleApi(req, res) {
   const url = new URL(req.url, `http://${req.headers.host || HOST}`);
   const p = url.pathname;
@@ -15764,10 +15758,10 @@ function handleApi(req, res) {
 
   // 查询指定账号的剩余积分（v2 全量资源 Account 汇总）
   if (req.method === 'POST' && p === '/api/credits') {
-    if (typeof extraRequestEnabled === 'function' && !extraRequestEnabled('credits')) {
-      return json(res, 403, { ok: false, code: 'EXTRA_REQUESTS_DISABLED', error: '额外请求已关闭' });
-    }
     return readBody(req).then(async (body) => {
+      if (body && body.auto === true && typeof extraRequestEnabled === 'function' && !extraRequestEnabled('credits')) {
+        return json(res, 403, { ok: false, code: 'EXTRA_REQUESTS_DISABLED', error: '额外请求已关闭' });
+      }
       const uid = (body.uid || '').trim();
       if (!uid) return json(res, 400, { ok: false, error: '缺少 uid' });
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) return json(res, 400, { ok: false, error: 'uid 格式无效' });
@@ -15923,7 +15917,15 @@ function handleApi(req, res) {
     const model = url.searchParams.get('model') || '';
     const summary = USAGE_INDEX.getSummary({ account, model, includeSubagents, accounts });
     let cost = null;
+    const includeCost = url.searchParams.get('includeCost') !== '0';
+    const costKey = [account, model, includeSubagents ? '1' : '0'].join('|');
+    const nowCost = Date.now();
+    if (includeCost) {
     try {
+      const cachedCost = usageSummaryCostCache.get(costKey);
+      if (cachedCost && nowCost - cachedCost.at < 30000) {
+        cost = cachedCost.cost;
+      } else {
       const bdAll = USAGE_INDEX.getBreakdown({ range: 'all', account, model, includeSubagents, accounts });
       const bdToday = USAGE_INDEX.getBreakdown({ range: 'today', account, model, includeSubagents, accounts });
       const bdMonth = USAGE_INDEX.getBreakdown({ range: 'month', account, model, includeSubagents, accounts });
@@ -15935,7 +15937,11 @@ function handleApi(req, res) {
         month: estimateBreakdownCost(bdMonth.models),
         year: estimateBreakdownCost(bdYear.models),
       };
+      if (usageSummaryCostCache.size >= 16) usageSummaryCostCache.clear();
+      usageSummaryCostCache.set(costKey, { at: nowCost, cost });
+      }
     } catch (_) { cost = null; }
+    }
     return json(res, 200, {
       ok: true,
       ...summary,

@@ -40,7 +40,7 @@ function harness() {
     section('    function nearestCreditExpiry(', '    function pollAutoCopyJob('),
     section('    function render(data)', '    function maskAccountName('),
     section('    function refresh()', '    function updateAccountSummary('),
-    section('    function requestCredit(uid)', '    function updateCreditCell('),
+    section('    function requestCredit(', '    function updateCreditCell('),
     section('    function setOpen(', '    function setupFabDrag('),
   ].join('\n'), ctx);
   return { ctx, requests, pane, order: () => Array.from(ctx.state.accounts, a => a.uid), cards: () => pane.querySelector('.wbs-acct-list').children.slice() };

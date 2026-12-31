@@ -104,7 +104,7 @@ test('footer selection uses the structured message position and completion time'
 });
 
 test('footer button is first, remains unique on rescan, and disappears when disabled', () => {
-  const start = injectSource.indexOf('    function syncForkButtons()');
+  const start = injectSource.indexOf('    function hasNativeForkButton(');
   const end = injectSource.indexOf('    function scheduleForkButtons()', start);
   assert.ok(start > 0 && end > start);
   const buttons = [];
@@ -113,7 +113,8 @@ test('footer button is first, remains unique on rescan, and disappears when disa
     querySelector: () => buttons[0] || null,
     insertBefore(button, firstChild) { assert.equal(firstChild, this.firstChild); buttons.unshift(button); this.firstChild = button; },
   };
-  const footer = { querySelector: () => feedback, closest: () => ({ getAttribute: () => 'assistant-1' }) };
+  let nativeForkPresent = false;
+  const footer = { querySelector: (sel) => (String(sel).includes('aria-label=') ? (nativeForkPresent ? { native: true } : null) : feedback), closest: () => ({ getAttribute: () => 'assistant-1' }) };
   const context = {
     sessState: { fork: true },
     forkTooltip: { id: 'wbs-fork-tooltip' },
@@ -133,6 +134,10 @@ test('footer button is first, remains unique on rescan, and disappears when disa
   context.sessState.fork = false;
   context.syncForkButtons();
   assert.equal(buttons.length, 0);
+  context.sessState.fork = true;
+  nativeForkPresent = true;
+  context.syncForkButtons();
+  assert.equal(buttons.length, 0, 'native fork button present: do not inject duplicate');
 });
 
 test('fork switch defaults on and preserves explicit opt-out', () => {

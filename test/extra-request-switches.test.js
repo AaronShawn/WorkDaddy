@@ -57,7 +57,6 @@ test('daemon routes only guard automatically triggered extra requests', () => {
     '/api/model-quota': 'modelQuota',
     '/api/model-quota/all': 'modelQuota',
     '/api/accounts/refresh-tokens': 'refreshTokens',
-    '/api/credits': 'credits',
     '/api/credit-rotation': 'creditRotation',
     '/api/growth/daily-progress': 'growth',
     '/api/growth/streak': 'growth',
@@ -76,12 +75,18 @@ test('daemon routes only guard automatically triggered extra requests', () => {
     return daemon.slice(start, end > start ? end : start + 2000);
   };
   assert.match(sliceFn('async function refreshAccountBilling(', 'const ACCOUNT_BILLING'), /extraRequestEnabled\('modelQuota'\)/);
-  assert.match(sliceFn('const growthStreakCache =', 'const dailyProgressCache ='), /extraRequestEnabled\('growth'\)/);
-  assert.match(sliceFn('const dailyProgressCache =', 'const automationStateFile'), /extraRequestEnabled\('growth'\)/);
-  assert.match(sliceFn('async function performAccountTokenRefresh(', 'async function syncRefreshedLiveAuth'), /extraRequestEnabled\('refreshTokens'\)/);
+  // 低层共享助手（缓存加载器 / token 刷新 / 积分拉取 / 当日用量同步）同时服务手动签到、手动积分刷新与自动化手动运行，
+  // 不能把开关拦截塞进底层助手，否则关掉「自动请求」会连带禁用手动签到与手动刷新。
+  assert.doesNotMatch(sliceFn('const growthStreakCache =', 'const dailyProgressCache ='), /extraRequestEnabled\('growth'\)/);
+  assert.doesNotMatch(sliceFn('const dailyProgressCache =', 'const automationStateFile'), /extraRequestEnabled\('growth'\)/);
+  assert.doesNotMatch(sliceFn('async function performAccountTokenRefresh(', 'async function syncRefreshedLiveAuth'), /extraRequestEnabled\('refreshTokens'\)/);
   assert.match(sliceFn('async function refreshAllAccountTokensOnPanelOpen(', '// 每日签到'), /extraRequestEnabled\('refreshTokens'\)/);
-  assert.match(sliceFn('async function fetchCredits(', 'async function refreshCreditRotationAccounts'), /extraRequestEnabled\('credits'\)/);
-  assert.match(sliceFn('async function syncCurrentCreditUsage(', 'function handleApi'), /extraRequestEnabled\('credits'\)/);
+  assert.doesNotMatch(sliceFn('async function fetchCredits(', 'async function refreshCreditRotationAccounts'), /extraRequestEnabled\('credits'\)/);
+  assert.doesNotMatch(sliceFn('async function syncCurrentCreditUsage(', 'function handleApi'), /extraRequestEnabled\('credits'\)/);
+  // /api/credits 仅对 body.auto === true 的自动批量请求返回 403，手动单账号刷新（auto !== true）始终放行。
+  const creditsIdx = daemon.indexOf("p === '/api/credits'");
+  assert.ok(creditsIdx > 0);
+  assert.match(daemon.slice(creditsIdx, creditsIdx + 360), /body\.auto === true[^\n]+extraRequestEnabled\('credits'\)/);
   assert.match(sliceFn('function runAutomationSchedules()', 'const automationScheduleTimer'), /extraRequestEnabled\('automationSchedule'\)/);
 });
 
@@ -169,9 +174,22 @@ test('about page adds auto-check (default on) and auto-install (default off) swi
   assert.match(wire, /checkForUpdate\(true\)/);
   assert.match(wire, /if \(updateSettings\.autoInstallEnabled && updateSettings\.autoCheckEnabled\) checkForUpdate\(\);/);
   const check = inject.slice(inject.indexOf('function checkForUpdate('), inject.indexOf('function updateLogTimestamp()'));
-  assert.match(check, /if \(updateSettings\.autoInstallEnabled\) \{/);
-  assert.match(check, /startUpdate\(\)/);
+  assert.match(check, /if \(updateSettings\.autoInstallEnabled\) setUpdatePrefsStatus\('正在自动更新…'\);/);
+  assert.doesNotMatch(check, /正在自动更新…'\);\s*startUpdate/); assert.match(check, /btn\.onclick = function \(\) \{ startUpdate\(\); \}/, 'manual update button still works');
   assert.match(inject, /if \(typeof updateSettingsLoaded === 'undefined'\) \{\s*checkForUpdate\(\);/);
   assert.match(inject, /if \(updateSettingsLoaded\) \{\s*if \(updateSettings\.autoCheckEnabled\) checkForUpdate\(\);/);
   assert.match(inject, /try \{ loadUpdateSettings\(\); \} catch \(e\) \{\}/);
+});
+
+test('manual credit refresh and /api/credits are not blocked when auto credit queries are off', () => {
+  assert.doesNotMatch(inject.slice(inject.indexOf('function refreshCreditForAccount(uid)'), inject.indexOf('// 积分查询按 200ms')), /extraRequestOff/);
+  assert.match(inject, /function fetchCreditsForAccounts\(\) \{\s*if \(typeof extraRequestOff === 'function' && extraRequestOff\('credits'\)\) return;/);
+  assert.match(inject, /requestCredit\(a\.uid, true\)/);
+  assert.match(inject, /body: JSON\.stringify\(\{ uid: uid, auto: isAuto === true \}\)/);
+});
+
+test('titlebar summary hot poll skips cost aggregates and quota ring respects modelQuota switch', () => {
+  assert.match(inject, /api\('\/api\/usage\/summary\?includeSubagents=1&includeCost=0'\)/);
+  assert.match(daemon, /url\.searchParams\.get\('includeCost'\) !== '0'/);
+  assert.match(inject, /if \(typeof extraRequestOff === 'function' && extraRequestOff\('modelQuota'\)\) \{ quotaCapsule\.hidden = true; return; \}/);
 });

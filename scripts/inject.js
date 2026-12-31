@@ -3447,6 +3447,210 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '点击查看详情与活动热力图': 'Click to view details and activity heatmap',
     '点击打开 Token 与上下文统计': 'Click to open Token & context statistics',
     '上下文与累计 Token 用量': 'Context & all-time Token usage',
+    'WorkDaddy 快速导出（HTML / PDF / Word / Markdown / JSON）': 'WorkDaddy Quick Export (HTML / PDF / Word / Markdown / JSON)',
+    'WorkDaddy 快速导出': 'WorkDaddy Quick Export',
+    '未能识别当前会话 ID，请稍后重试': 'Could not identify the current session ID, please try again later',
+    '未能识别当前会话 ID': 'Could not identify current session ID',
+    '无可选对话': 'No conversations available',
+    '请至少选择 1 条对话再导出': 'Select at least 1 message before exporting',
+    '请至少选择 1 条对话': 'Select at least 1 message',
+    '导出所选': 'Export selected',
+    '条…': 'items…',
+    '选择保存位置并导出…': 'Choose save location and export…',
+    '正在读取会话对话列表…': 'Loading conversation messages…',
+    '（直接点击导出将包含全部对话）': '(Exporting directly will include all messages)',
+    '直接点击导出将包含全部对话': 'Exporting directly includes all messages',
+    '没有匹配的对话，换个关键词试试': 'No matching messages, try another keyword',
+    '未读取到可导出的对话轮次': 'No exportable turns found',
+    '（无正文）': '(no content)',
+    '护眼手账打印版（默认）': 'Eye-care Matcha Print (Default)',
+    '护眼手账打印版': 'Eye-care Matcha Print',
+    '简约印刷': 'Clean Print',
+    '学术留白': 'Academic',
+    '护眼手账网页版': 'Eye-care Matcha Web',
+    '曜石刊物': 'Obsidian Editorial',
+    '极光玻璃': 'Aurora Glass',
+    '瑞士极简': 'Swiss Minimal',
+    'HTML 网页': 'HTML Page',
+    'PDF 文档': 'PDF Document',
+    ' · 可按轮次勾选导出，选择格式后保存': ' · Select turns to export and choose a format to save',
+    '可按轮次勾选导出，选择格式后保存': 'Select turns to export and choose a format to save',
+    '导出格式': 'Export format',
+    '文档印刷模板（简约省墨）': 'Print template (clean & ink-saving)',
+    '网页展示模板': 'Web page template',
+    '选择要导出的对话': 'Select messages to export',
+    '全不选': 'Select none',
+    '反选': 'Invert',
+    '仅提问': 'Prompts only',
+    '仅回复': 'Replies only',
+    '搜索关键词筛选轮次（支持 Shift+点击连续勾选）': 'Search messages (Shift+click to select a range)',
+    '关键词筛选轮次': 'keywords to filter messages',
+    '支持 Shift+点击连续勾选': 'Shift+click for range selection',
+    '包含思考过程': 'Include thinking',
+    '包含工具调用': 'Include tool calls',
+    '自动脱敏密钥凭据': 'Redact secrets & credentials',
+    '隐藏本机用户名路径': 'Mask local user paths',
+    '保留 WorkDaddy 分享页脚': 'Keep WorkDaddy footer',
+    '分享页脚': 'share footer',
+    '导出后打开文件位置': 'Reveal file after export',
+    '正在等待选择保存位置 / 导出中…': 'Waiting for save location / exporting…',
+    '导出完成': 'Export complete',
+    '未能读取对话列表：': 'Failed to load messages:',
+    '从此处开始新对话': 'Start a new conversation from here',
+    '已显示官方性能监控浮窗': 'Performance monitor shown',
+    '已隐藏官方性能监控浮窗': 'Performance monitor hidden',
+    '显示官方性能监控浮窗': 'Show performance monitor overlay',
+    'WorkBuddy 5.14+ 调试连接时会默认显示右上角 CPU/FPS 浮窗，默认关闭隐藏': 'WorkBuddy 5.14+ shows the top-right CPU/FPS overlay during debug connections; hidden by default',
+    '调试连接时会默认显示右上角 CPU/FPS 浮窗，默认关闭隐藏': 'Shows the top-right CPU/FPS overlay during debug connections; hidden by default',
+    '显示右上角 CPU/FPS 浮窗': 'Show top-right CPU/FPS overlay',
+    '回复底部导出按钮': 'Reply footer export button',
+    '在 AI 回复操作栏显示多格式导出图标（默认关闭）': 'Show a multi-format export icon on AI reply action bars (off by default)',
+    '在 AI 回复操作栏显示': 'Show on AI reply action bars',
+    '回复底部': 'Reply footer',
+    '实时请求': 'Live requests',
+    '存储体检': 'Storage audit',
+    '已设为默认': 'Set as default',
+    '设为默认': 'Set as default',
+    '正在只读扫描 projects/ 存储占用…': 'Scanning projects/ storage usage (read-only)…',
+    '只读扫描': 'Read-only scanning',
+    '暂未获取到存储体检数据，请点右上角刷新。': 'No storage audit data yet, click Refresh in the top-right.',
+    '暂未获取到存储体检数据，请点右上角': 'No storage audit data yet, please click',
+    '已删孤儿': 'Deleted orphan',
+    '建议归档': 'Suggest archive',
+    '跨账号同步副本共': 'Cross-account copies:',
+    '跨账号副本合计：': 'Cross-account copies total:',
+    '份，合计': 'copies, total',
+    '打开多格式导出（可选保存位置）': 'Open multi-format export (choose save location)',
+    'projects/ 总占用': 'projects/ total size',
+    '只读体检': 'Read-only audit',
+    '唯一会话': 'Unique sessions',
+    '重复副本占用': 'Duplicate copies size',
+    '已去重展示': 'Deduplicated',
+    '多出': 'extra',
+    '份同步副本': 'synced copies',
+    '已删孤儿文件': 'Deleted orphan files',
+    '可回收': 'Reclaimable',
+    '超大会话': 'Large sessions',
+    '大户': 'Largest',
+    '可在「会话」页处理': 'Manage in the Sessions tab',
+    '页处理': 'tab',
+    '按类型分布': 'By type',
+    '按时间分布': 'By time',
+    '占用 Top 20 会话': 'Top 20 sessions by size',
+    '已折叠跨账号重复副本 · 不自动删文件': 'Cross-account duplicates collapsed · no files deleted',
+    '已折叠跨': 'Collapsed',
+    '不自动删文件': 'no files deleted',
+    '网页默认模板': 'Default web template',
+    '导出中…': 'Exporting…',
+    '已导出到下载目录：': 'Exported to Downloads:',
+    '导出会话文档失败：': 'Failed to export session document:',
+    '生成中…': 'Generating…',
+    '战报已导出：': 'Report exported:',
+    '导出战报失败：': 'Failed to export report:',
+    '账号积分续航（估算）': 'Credit runway (estimated)',
+    '当前速率': 'Current rate',
+    '（剩': '(left',
+    '即将重置': 'Resets soon',
+    ' 分钟后重置': ' min until reset',
+    ' 后重置': ' until reset',
+    '点击复制会话 ID：': 'Click to copy session ID:',
+    '没有匹配的调用记录': 'No matching call records',
+    '正在读取实时请求台账…': 'Loading live request ledger…',
+    '实时请求台账…': 'live request ledger…',
+    '筛选模型 / 会话标题 / ID': 'Filter model / session title / ID',
+    '筛选': 'Filter',
+    '条数': 'Count',
+    '含子代理': 'Include subagents',
+    '共匹配': 'Matched',
+    '条 · 显示': 'items · showing',
+    '最近一期较上期': 'Latest vs previous period',
+    '柱状': 'Bars',
+    '脉搏': 'Pulse',
+    '点击查看当日模型拆解': 'Click to view model breakdown for this day',
+    '次调用': 'calls',
+    '区间合计': 'Range total',
+    '活跃天数': 'Active days',
+    '峰值日': 'Peak day',
+    '模型拆解': 'Model breakdown',
+    '正在读取当日明细…': 'Loading daily details…',
+    '当日明细…': 'daily details…',
+    '当日无调用记录': 'No calls recorded on this day',
+    '点击格子查看当日模型拆解': 'Click a cell to view model breakdown for that day',
+    '点击格子查看当日': 'Click a cell to view',
+    '（峰值': '(peak',
+    '本轮缓存': 'This turn cache',
+    '跟随主题': 'Follow theme',
+    '翠绿': 'Emerald',
+    '琥珀': 'Amber',
+    '紫罗兰': 'Violet',
+    '靛蓝': 'Indigo',
+    '折合月均 ¥': 'Monthly avg ¥',
+    '回本': 'ROI',
+    'API 参考价值': 'API reference value',
+    '（估算，非实际扣费）': '(estimated, not billed)',
+    '估算，非实际扣费': 'estimated, not billed',
+    '省下 ¥': 'saved ¥',
+    '覆盖率': 'coverage',
+    '导出自包含 HTML 成就战报（默认脱敏）': 'Export self-contained HTML usage report (redacted by default)',
+    '导出 Markdown 用量战报': 'Export Markdown usage report',
+    'Markdown 用量战报': 'Markdown usage report',
+    '导出战报 HTML': 'Export report HTML',
+    '用量战报': 'usage report',
+    '战报': 'report',
+    '未定价': 'unpriced',
+    '停留在此页签': 'Stay on this tab',
+    '下次打开': 'Next open',
+    '显示 API 参考金额': 'Show API reference cost',
+    '参考金额': 'Reference cost',
+    '月度订阅价': 'Monthly plan price',
+    '选填': 'Optional',
+    '热力图色阶与面板外观': 'Heatmap color scale & appearance',
+    '色阶预设': 'Color scale preset',
+    '色阶预设：': 'Color scale preset:',
+    ' · 含 API 参考价': ' · incl. API reference cost',
+    '含 API 参考价': 'incl. API reference cost',
+    '按公开 API 标价估算，非实际扣费': 'Estimated at public API list prices; not actual billing',
+    '部分免费/活动': 'some free/promo models',
+    '点击查看账号与额度详情': 'Click to view account & quota details',
+    '点击打开账号与额度面板': 'Click to open account & quota panel',
+    '与额度详情': '& quota details',
+    '与额度面板': '& quota panel',
+    '点击打开': 'Click to open',
+    '点击查看': 'Click to view',
+    '今日已用': 'Today used',
+    '累计 Token': 'Total tokens',
+    '存储': 'Storage',
+    '对话列表': 'message list',
+    '标题 / ID': 'title / ID',
+    '标题': 'title',
+    '记录': 'records',
+    '匹配': 'matching',
+    '拆解': 'breakdown',
+    '模板': 'template',
+    '文档': 'document',
+    '格式': 'format',
+    '位置': 'location',
+    '可选': 'optional',
+    '脱敏': 'redaction',
+    '图标': 'icon',
+    '本轮': 'this turn',
+    '额度': 'quota',
+    '消耗': 'usage',
+    '工具': 'Tool',
+    '思考': 'Thinking',
+    ' 字': ' chars',
+    '副本': 'copies',
+    '（估算）': '(estimated)',
+    '显示 API 参考金额（估算）': 'Show API reference cost (estimated)',
+    '模型免费额度与积分': 'Model free quota & credits',
+    '下次打开用量统计时默认停留在此页签': 'Open Usage Statistics on this tab by default next time',
+    '按公开 API 标价估算，非实际扣费（部分免费/活动模型计 $0）': 'Estimated at public API list prices; not actual billing (some free/promo models counted as $0)',
+    '部分免费/活动模型计 $0': 'some free/promo models counted as $0',
+    ' 少': ' Less',
+    '文件 ·': 'files ·',
+    '主会话': 'Main session',
+    '子代理': 'Subagent',
+    '条记录': 'records',
   };
   function wbsSystemLanguage() {
     var value = String((navigator && (navigator.language || navigator.userLanguage)) || '').toLowerCase();
@@ -5498,7 +5702,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
     function applyInjectedI18n() {
       applyI18n(root);
-      var nodes = document.querySelectorAll('.wbs-stash-inline,.wbs-queue-tag,.wbs-message-nav-root,.wbs-fork-button,#wbs-fork-tooltip,#wbs-qp-insert-tooltip,#wbs-auto-inspector,#wbs-auto-inspect-tip');
+      var nodes = document.querySelectorAll('.wbs-stash-inline,.wbs-queue-tag,.wbs-message-nav-root,.wbs-fork-button,#wbs-fork-tooltip,.wbs-quick-export-button,#wbs-qp-insert-tooltip,#wbs-auto-inspector,#wbs-auto-inspect-tip');
       for (var i = 0; i < nodes.length; i++) applyI18n(nodes[i]);
     }
     window.__wbsSetLanguage = setLanguage;
@@ -5836,6 +6040,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     function writeForkEnabled(enabled) {
       try { localStorage.setItem(FORK_ENABLED_KEY, enabled ? '1' : '0'); } catch (_) {}
     }
+    var QUICK_EXPORT_BUTTON_KEY = 'workdaddy.session.quickExportButton';
+    function readQuickExportButtonEnabled() {
+      try { return localStorage.getItem(QUICK_EXPORT_BUTTON_KEY) === '1'; } catch (_) { return false; }
+    }
+    function writeQuickExportButtonEnabled(enabled) {
+      try { localStorage.setItem(QUICK_EXPORT_BUTTON_KEY, enabled ? '1' : '0'); } catch (_) {}
+    }
     var RATE_LIMIT_AUTO_DISMISS_KEY = 'wbs-rate-limit-auto-dismiss';
     function readRateLimitAutoDismiss() {
       try { return localStorage.getItem(RATE_LIMIT_AUTO_DISMISS_KEY) !== '0'; } catch (_) { return true; }
@@ -5870,6 +6081,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       messageNav: readMessageNavigationEnabled(),
       usageSummary: conversationUsageEnabled,
       fork: readForkEnabled(),
+      quickExportButton: readQuickExportButtonEnabled(),
       rateLimitAutoDismiss: readRateLimitAutoDismiss(),
       extraRequests: { refreshTokens: true, checkinSync: true, automationSchedule: true, automationDiscovery: true, credits: true, modelQuota: true, creditRotation: true, growth: true },
       phrase: true,
@@ -7245,6 +7457,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     listen(window, 'scroll', hideForkTooltip, true);
     registerDisposer(function () { forkTooltip.remove(); });
     function syncQuickExportButtons() {
+      if (!sessState.quickExportButton) {
+        document.querySelectorAll('.wbs-quick-export-button').forEach(function (button) { button.remove(); });
+        return;
+      }
       var footers = document.querySelectorAll('.cr-document[data-root-id] .conversation-finished-footer');
       for (var i = 0; i < footers.length; i++) {
         var footer = footers[i];
@@ -7418,7 +7634,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         mask.innerHTML =
           '<div class="wbs-modal wbs-qexp-modal" role="dialog" aria-modal="true">' +
             '<div class="wbs-modal-title">WorkDaddy 快速导出</div>' +
-            '<div class="wbs-qexp-sub">' + esc(state.resolvedTitle || ('会话 ' + String(sessionId).slice(0, 12))) + ' · 参考 Voyager，可按轮次勾选导出 · 点击后弹出系统「另存为」窗口</div>' +
+            '<div class="wbs-qexp-sub">' + esc(state.resolvedTitle || ('会话 ' + String(sessionId).slice(0, 12))) + ' · 可按轮次勾选导出，选择格式后保存</div>' +
             '<div class="wbs-qexp-label">导出格式</div>' +
             '<div class="wbs-qexp-pills">' + fmtList.map(function (it) { return '<button type="button" data-qexp-fmt="' + it[0] + '" class="' + (state.format === it[0] ? 'active' : '') + '">' + it[1] + '</button>'; }).join('') + '</div>' +
             (showTpl
@@ -7543,7 +7759,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         state.turnsLoading = false;
         state.turnsError = '';
         var sub = mask.querySelector('.wbs-qexp-sub');
-        if (sub && state.resolvedTitle) sub.textContent = state.resolvedTitle + ' · 参考 Voyager，可按轮次勾选导出 · 点击后弹出系统「另存为」窗口';
+        if (sub && state.resolvedTitle) sub.textContent = state.resolvedTitle + ' · 可按轮次勾选导出，选择格式后保存';
         renderTurnList();
       }).catch(function (err) {
         if (!mask.isConnected) return;
@@ -11713,7 +11929,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         });
         var rowsHtml = filtered.length
           ? filtered.map(function (r) {
-              var badge = r.isSubagent ? '<em class="wbs-live-badge is-sub">子</em>' : '<em class="wbs-live-badge">主</em>';
+              var badge = r.isSubagent ? '<em class="wbs-live-badge is-sub">子代理</em>' : '<em class="wbs-live-badge">主会话</em>';
               var titleText = r.title || (r.sessionId ? r.sessionId.slice(0, 8) : '未知会话');
               return '<div class="wbs-live-row" data-session-id="' + escAttr(r.parentSessionId || r.sessionId || '') + '" title="点击复制会话 ID：' + escAttr(r.parentSessionId || r.sessionId || '') + '">' +
                 '<span class="wbs-live-time">' + esc(fmtReqTime(r.timestamp)) + '</span>' +
@@ -11730,7 +11946,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             '<input type="search" class="wbs-live-search" data-live-search value="' + escAttr(liveState.search) + '" placeholder="筛选模型 / 会话标题 / ID">' +
             '<label class="wbs-ctx-scope"><span>条数</span><select data-live-limit>' + [100, 200, 500].map(function (n) { return '<option value="' + n + '"' + (liveState.limit === n ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></label>' +
             '<label class="wbs-ctx-check"><input type="checkbox" data-live-sub' + (liveState.includeSubagents ? ' checked' : '') + '><span>含子代理</span></label>' +
-            '<span class="wbs-ctx-idx-status">共匹配 ' + fmtExact(liveState.totalMatched || 0) + ' 条 · 显示 ' + filtered.length + ' 条</span>' +
+            '<span class="wbs-ctx-idx-status">共匹配 ' + fmtExact(liveState.totalMatched || 0) + ' 条 · 显示 ' + filtered.length + ' 条记录</span>' +
           '</div>' +
           '<div class="wbs-live-table"><div class="wbs-live-row is-head"><span>时间</span><span>会话</span><span>模型</span><b>输入</b><b>命中</b><b>输出</b><b>总计</b></div>' + rowsHtml + '</div>';
         var sIn = livePaneEl.querySelector('[data-live-search]');
@@ -11946,7 +12162,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
               (dModels.length
                 ? '<div class="wbs-ctx-model-list">' + dModels.map(function (m) {
                     var mpct = dd.totals && dd.totals.total > 0 ? Math.round((m.total / dd.totals.total) * 1000) / 10 : 0;
-                    return '<div class="wbs-ctx-model-row"><span title="' + escAttr(m.model) + '">' + esc(m.model) + '</span><b>' + esc(formatTokenCount(m.total)) + '</b><em>' + mpct + '%</em><em>' + m.calls + '次</em><em>命中' + m.hitRate + '%</em></div>';
+                    return '<div class="wbs-ctx-model-row"><span title="' + escAttr(m.model) + '">' + esc(m.model) + '</span><b>' + esc(formatTokenCount(m.total)) + '</b><em>' + mpct + '%</em><em>' + m.calls + ' 次调用</em><em>命中率 ' + m.hitRate + '%</em></div>';
                   }).join('') + '</div>'
                 : '<div class="wbs-ctx-sub">当日无调用记录</div>') + '</div>';
           }
@@ -12056,7 +12272,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
                 var pct = all.total > 0 ? Math.round((m.total / all.total) * 1000) / 10 : 0;
                 var cm = showCost ? costByModel[m.model] : null;
                 var costTag = cm ? (cm.matched ? ' · ≈$' + (Number(cm.costUsd) || 0).toFixed(2) : ' · 未定价') : '';
-                return '<div class="wbs-ctx-model-row"><span title="' + escAttr(m.model + costTag) + '">' + esc(m.model) + (costTag ? '<small class="wbs-ctx-mcost">' + esc(costTag) + '</small>' : '') + '</span><b>' + esc(formatTokenCount(m.total)) + '</b><em>' + esc(pct + '%') + '</em><em>' + esc(m.calls + '次') + '</em><em>' + esc('命中' + m.hitRate + '%') + '</em></div>';
+                return '<div class="wbs-ctx-model-row"><span title="' + escAttr(m.model + costTag) + '">' + esc(m.model) + (costTag ? '<small class="wbs-ctx-mcost">' + esc(costTag) + '</small>' : '') + '</span><b>' + esc(formatTokenCount(m.total)) + '</b><em>' + esc(pct + '%') + '</em><em>' + esc(m.calls + ' 次调用') + '</em><em>' + esc('命中率 ' + m.hitRate + '%') + '</em></div>';
               }).join('') + '</div></div>'
             : '') +
           '<details class="wbs-ctx-prefs"' + (ctxState.prefsOpen ? ' open' : '') + '><summary>热力图色阶与面板外观自定义</summary><div class="wbs-ctx-prefs-body"><span>色阶预设：</span><div class="wbs-ctx-palette-pills">' + paletteOpts + '</div><label class="wbs-ctx-check"><input type="checkbox" data-ctx-show-cost' + (showCost ? ' checked' : '') + '><span>显示 API 参考金额（估算）</span></label><label class="wbs-ctx-plan"><span>月度订阅价 ¥</span><input type="number" min="0" step="1" data-ctx-plan value="' + escAttr(planCny > 0 ? String(planCny) : '') + '" placeholder="选填"></label></div></details>';
@@ -15840,6 +16056,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<label class="wbs-switch"><input type="checkbox" id="wbs-sess-fork" aria-label="分支到新会话"><span class="wbs-switch-slider"></span></label>' +
         '</div>' +
         '<div class="wbs-nd-row">' +
+        '<span class="wbs-nd-title">回复底部导出按钮</span>' +
+        '<span class="wbs-nd-hint">在 AI 回复操作栏显示多格式导出图标（默认关闭）</span>' +
+        '<label class="wbs-switch"><input type="checkbox" id="wbs-quick-export-button" aria-label="回复底部导出按钮"><span class="wbs-switch-slider"></span></label>' +
+        '</div>' +
+        '<div class="wbs-nd-row">' +
         '<span class="wbs-nd-title">快捷短语</span>' +
         '<span class="wbs-nd-hint">发送后不会自动删除</span>' +
         '<label class="wbs-switch"><input type="checkbox" id="wbs-sess-phrase"><span class="wbs-switch-slider"></span></label>' +
@@ -16293,10 +16514,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (btn) {
           btn.onclick = function () { startUpdate(); };
         }
-        if (updateSettings.autoInstallEnabled) {
-          setUpdatePrefsStatus('正在自动更新…');
-          startUpdate();
-        }
+        // 自动安装由 daemon 的 maybeAutoInstallUpdate 单点执行（单飞保护），前端只展示状态、不重复触发 startUpdate。
+        if (updateSettings.autoInstallEnabled) setUpdatePrefsStatus('正在自动更新…');
       }).catch(function () {
         if (manual) setUpdatePrefsStatus('检查更新失败');
       });
@@ -17482,7 +17701,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
       function refreshSumOnly(force) {
         if (!alive || (!force && (document.hidden || (typeof lowLoadEnabled === 'function' && lowLoadEnabled())))) return;
-        api('/api/usage/summary?includeSubagents=1').then(function (d) {
+        api('/api/usage/summary?includeSubagents=1&includeCost=0').then(function (d) {
           if (!alive || !d || !d.ok) return;
           ctxLastSumData = d;
           var total = d.allTime ? Number(d.allTime.total) || 0 : 0;
@@ -17507,6 +17726,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
       function refreshQuotaOnly(force) {
         if (!quotaCapsule || !alive || (!force && document.hidden)) return;
+        if (!force && typeof lowLoadEnabled === 'function' && lowLoadEnabled()) return;
+        if (typeof extraRequestOff === 'function' && extraRequestOff('modelQuota')) { quotaCapsule.hidden = true; return; }
         api('/api/model-quota').then(function (d) {
           if (!alive || !d || !d.ok) return;
           var models = Array.isArray(d.models) ? d.models : [];
@@ -20783,6 +21004,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           sessState.fork = !!this.checked;
           writeForkEnabled(sessState.fork);
           syncForkButtons();
+          syncQuickExportButtons();
+        });
+      }
+      var swQE = pane2.querySelector('#wbs-quick-export-button');
+      if (swQE) {
+        swQE.checked = !!sessState.quickExportButton;
+        swQE.addEventListener('change', function () {
+          sessState.quickExportButton = !!this.checked;
+          writeQuickExportButtonEnabled(sessState.quickExportButton);
+          syncQuickExportButtons();
         });
       }
       wireRateLimitAutoDismissToggle(pane2);
@@ -23199,7 +23430,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (!activityBatchPromise) fetchActivityForAccounts();
     }, 60000);
 
-    function requestCredit(uid) {
+    function requestCredit(uid, isAuto) {
       return new Promise(function (resolve, reject) {
         var settled = false;
         var timer = setTimeout(function () {
@@ -23210,7 +23441,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         api('/api/credits', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ uid: uid }),
+          body: JSON.stringify({ uid: uid, auto: isAuto === true }),
         }).then(function (r) {
           if (settled) return;
           settled = true;
@@ -23235,7 +23466,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     function refreshCreditForAccount(uid) {
-      if (typeof extraRequestOff === 'function' && extraRequestOff('credits')) { toast('账号积分查询已关闭', true, root); return Promise.resolve(); }
       uid = String(uid || '').trim();
       var account = state.accounts.find(function (item) { return item.uid === uid; });
       if (!uid || !alive || !account) return Promise.resolve();
@@ -23314,7 +23544,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           return;
         }
         // 无论成功、HTTP 错误、身份过期还是超时，都必须进入 finally。
-        Promise.resolve().then(function () { return requestCredit(a.uid); })
+        Promise.resolve().then(function () { return requestCredit(a.uid, true); })
           .then(function (r) {
             if (runId !== state.creditRunId || generation !== (state.creditRefreshGeneration[a.uid] || 0)) return;
             var credits = r && typeof r.credits === 'number' && isFinite(r.credits) ? r.credits : null;

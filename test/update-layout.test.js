@@ -1090,7 +1090,8 @@ test('account cards keep the compact three-row layout', () => {
   assert.match(script, /\.wbs-phone-cell \.wbs-lbl,\.wbs-credit-left \.wbs-lbl\{width:28px\}/);
   assert.match(script, /if \(!isFinite\(used\) \|\| used < 0\) used = 0;/);
   assert.match(script, /wbs-credit-left/);
-  assert.doesNotMatch(script, /今日已用/);
+  const cardSection = script.slice(script.indexOf('function todayUsageHtml(a)'), script.indexOf('function todayUsageHtml(a)') + 12000);
+  assert.doesNotMatch(cardSection, /今日已用/);
   assert.doesNotMatch(script, /wbs-token-expired/);
   assert.doesNotMatch(script, /按到期时间排序/);
   assert.doesNotMatch(script, /个额度/);
@@ -1669,10 +1670,10 @@ test('credit expiry summary keeps per-account nodes and reuses the compact usage
   const modalTabs = inject.slice(modalStart, modalStart + 280);
   assert.ok(modalTabs.indexOf('data-usage-tab="credit"') < modalTabs.indexOf('data-usage-tab="token"'));
   assert.match(modalTabs, /startTab === 'credit' \? ' class="active"' : ''\) \+ ' data-usage-tab="credit"/);
-  assert.match(inject, /var startTab = initialTab === 'token' \? 'token' : 'credit';/);
+  assert.match(inject, /var startTab = \(initialTab === 'token' \|\| initialTab === 'credit' \|\| initialTab === 'live' \|\| initialTab === 'storage'\) \? initialTab : \(\['token', 'live', 'storage'\]\.indexOf\(usagePrefs\.defaultTab\) >= 0 \? usagePrefs\.defaultTab : 'credit'\);/);
   assert.match(inject, /<div data-usage-pane="token"' \+ \(startTab === 'token' \? '' : ' hidden'\) \+ '>/);
   assert.match(inject, /<div data-usage-pane="credit"' \+ \(startTab === 'credit' \? '' : ' hidden'\) \+ '>/);
-  assert.match(inject, /if \(mask\.querySelector\('\[data-usage-tab\]\.active'\)\.getAttribute\('data-usage-tab'\) === 'credit'\) loadCredits\(\);\s*else \{ api\('\/api\/usage\/reindex'/);
+  assert.match(inject, /var curTab = mask\.querySelector\('\[data-usage-tab\]\.active'\)\.getAttribute\('data-usage-tab'\);\s*if \(curTab === 'credit'\) loadCredits\(\);\s*else if \(curTab === 'live'\) loadLivePane\(\);\s*else if \(curTab === 'storage'\) loadStoragePane\(true\);/);
   assert.match(inject, /<select class="wbs-sess-select wbs-sess-time-select" id="wbs-sess-range-select"/);
   assert.match(inject, /\.wbs-sess-filters\{[^}]*display:grid/);
   assert.match(inject, /\.wbs-sess-filters\{[^}]*grid-template-columns:minmax\(0,1\.15fr\) minmax\(0,\.78fr\) minmax\(0,\.78fr\) minmax\(0,1\.29fr\)/);

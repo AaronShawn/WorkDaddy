@@ -24,7 +24,7 @@ test('growth action links never claim rewards or refresh credits locally', () =>
 });
 
 test('a reward refresh updates one credit cell and ignores older batch results', async () => {
-  const creditSource = section('    function requestCredit(uid)', '    function updateCreditCell(uid, credits, segments)');
+  const creditSource = section('    function requestCredit(', '    function updateCreditCell(uid, credits, segments)');
   const calls = [];
   const cells = [];
   const accounts = [
@@ -58,7 +58,7 @@ test('a reward refresh updates one credit cell and ignores older batch results',
 });
 
 test('a pending batch cannot overwrite the result of a completed reward refresh', async () => {
-  const creditSource = section('    function requestCredit(uid)', '    function updateCreditCell(uid, credits, segments)');
+  const creditSource = section('    function requestCredit(', '    function updateCreditCell(uid, credits, segments)');
   const calls = [];
   const account = { uid: 'a', credits: 10, creditSegments: [] };
   const context = vm.createContext({
@@ -84,7 +84,7 @@ test('a pending batch cannot overwrite the result of a completed reward refresh'
 });
 
 test('a temporary reward credit refresh failure preserves cached credits', async () => {
-  const creditSource = section('    function requestCredit(uid)', '    function updateCreditCell(uid, credits, segments)');
+  const creditSource = section('    function requestCredit(', '    function updateCreditCell(uid, credits, segments)');
   const account = { uid: 'a', credits: 10, creditSegments: [] };
   let rejectRequest;
   const context = vm.createContext({

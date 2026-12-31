@@ -453,14 +453,13 @@ test('follow system persists the system mode and reports the resolved appearance
 });
 
 test('wallpaper controls are exclusive to the selected frosted theme', () => {
-  const wallpaper = {style:{}}, shadow = {style:{}};
+  const wallpaper = {style:{}};
   let loads=0;
-  const context = {sessState:{themeTakeover:true}, loadWallpaperRotation() {}, loadWallpapers:()=>loads++, themePane:{querySelector: selector => selector==='#wbs-wallpaper-card'?wallpaper:shadow}};
+  const context = {sessState:{themeTakeover:true}, glassStyleState:{enabled:true}, loadWallpapers:()=>loads++, themePane:{querySelector: selector => selector==='#wbs-wallpaper-card'?wallpaper:null}};
   vm.runInNewContext(section('function syncWallpaperCardVisibility(', '    // 关闭接管后'),context);
   for(const id of ['system','default','dark','eye-care','cyber-purple']) {
     context.syncWallpaperCardVisibility(id);
     assert.equal(wallpaper.style.display, '');
-    assert.equal(shadow.style.display, '');
   }
   assert.equal(loads,1);
 });
@@ -474,4 +473,48 @@ for (const nativeMode of ['default', 'dark']) test('CodeBuddy reopens the saved 
   vm.runInNewContext(section('    var ALLOWED_THEMES =', '    // 页面主题由 daemon'), context);
   await context.loadThemes();
   assert.equal(context.currentThemeId, 'system');
+});
+
+test('theme pane drops complex glass presets, disabled inputs, and folder rotation UI while keeping simple switches', () => {
+  const start = source.indexOf('function buildThemePane()');
+  const end = source.indexOf('function buildEnhancePane()', start);
+  const pane = source.slice(start, end);
+  for (const gone of ['wbs-glass-template', 'wbs-glass-custom-row', 'wbs-glass-alpha', 'wbs-glass-color', 'wbs-glass-scheme', 'wbs-text-shadow', 'wbs-sidebar-blur-range', 'wbs-wallpaper-mode', 'wbs-wallpaper-random', 'wbs-theme-schedule-lat', 'wbs-theme-schedule-lon']) {
+    assert.equal(pane.includes('id="' + gone + '"') || pane.includes("name='" + gone + "'") || pane.includes('name="' + gone + '"'), false, gone + ' must not be rendered');
+  }
+  assert.match(pane, /id="wbs-glass-enabled"/);
+  assert.match(pane, /id="wbs-mask-range"/);
+  assert.match(pane, /id="wbs-bg-blur-range"/);
+  assert.match(pane, /id="wbs-theme-schedule-enabled"/);
+  assert.doesNotMatch(source, /function bindGlassAlphaInput|function wireWallpaperRotation|function loadWallpaperRotation/);
+});
+
+test('simplified glass control persists only the enabled toggle and keeps other saved fields untouched', async () => {
+  const start = source.indexOf('    // 独立毛玻璃开关：与基础主题解耦');
+  const end = source.indexOf('    // 主题 pane 事件绑定', start);
+  assert.ok(start > 0 && end > start);
+  const calls = [];
+  let changeFn = null;
+  const enabledEl = { checked: false, disabled: false, addEventListener(type, fn) { if (type === 'change') changeFn = fn; } };
+  const themePane = { querySelector: (sel) => (sel === '#wbs-glass-enabled' ? enabledEl : null) };
+  const sandbox = {
+    themePane,
+    glassStyleState: null,
+    currentThemeId: 'default',
+    syncWallpaperCardVisibility() {},
+    toast(msg) { throw new Error('unexpected toast: ' + msg); },
+    api(route, opts) {
+      if (opts) { calls.push({ route, body: JSON.parse(opts.body) }); return Promise.resolve({ style: { enabled: opts && JSON.parse(opts.body).enabled } }); }
+      return Promise.resolve({ style: { enabled: false } });
+    },
+  };
+  vm.runInNewContext(source.slice(start, end) + '\nthis.wireGlassControls = wireGlassControls;', sandbox);
+  sandbox.wireGlassControls();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(enabledEl.checked, false);
+  enabledEl.checked = true;
+  changeFn();
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(calls, [{ route: '/api/glass-style', body: { enabled: true } }]);
+  assert.equal(enabledEl.checked, true);
 });

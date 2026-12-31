@@ -26,3 +26,13 @@ test('low-load mode also reduces background polling and glass defaults off', () 
   assert.match(inject, /var ctxTimer = setInterval\(function \(\) \{\s*if \(!alive \|\| document\.hidden \|\| \(typeof lowLoadEnabled === 'function' && lowLoadEnabled\(\)\)\) return;/);
   assert.match(inject, /var sessionDirtySidebarTimer = setInterval\(function \(\) \{\s*if \(typeof lowLoadEnabled === 'function' && lowLoadEnabled\(\)\) return;\s*pollSessionDirtySidebar\(\);/);
 });
+
+test('official WorkBuddy 5.14+ performance monitor overlay is hidden by default and toggleable via a single switch (PR #57)', () => {
+  assert.match(inject, /html:not\(\[data-wbs-show-perf-monitor="1"\]\) \.workbuddy-performance-monitor,html:not\(\[data-wbs-show-perf-monitor="1"\]\) \[data-testid="performance-monitor"\]\{display:none!important\}/);
+  assert.equal(inject.split('id="wbs-show-perf-monitor"').length - 1, 1, 'single perf monitor switch control');
+  assert.match(inject, /function showPerfMonitorEnabled\(\) \{ try \{ return localStorage\.getItem\(SHOW_PERF_MONITOR_KEY\) === '1'; \}/);
+  assert.doesNotMatch(inject, /function perfMonitorVisible\(/);
+  assert.match(inject, /'显示官方性能监控浮窗': '/);
+  assert.match(inject, /'已显示官方性能监控浮窗': '/);
+  assert.match(inject, /'已隐藏官方性能监控浮窗': '/);
+});

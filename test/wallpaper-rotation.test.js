@@ -217,47 +217,15 @@ test('daemon routes stream authenticated original bytes and reject stale image t
   assert.equal(response.status, 400);
 });
 
-test('panel permits pasting the first directory, keeps modes exclusive and saves a custom interval', async () => {
+test('panel keeps simple manual wallpaper UI without folder-rotation controls or 15s polling while backend rotation APIs remain', () => {
   const source = fs.readFileSync(path.join(__dirname, '../scripts/inject.js'), 'utf8');
-  const start = source.indexOf('    var wallpaperRotationState = null;');
-  const end = source.indexOf('    // 官方壁纸网格：', start);
-  const node = extra => ({ value: '', hidden: false, dataset: {}, listeners: {},
-    addEventListener(event, fn) { this.listeners[event] = fn; }, focus() {}, select() {}, ...extra });
-  const radios = ['manual', 'random'].map(value => node({ value, checked: value === 'manual' }));
-  const ids = {};
-  for (const id of ['random', 'manual', 'directory', 'interval', 'minutes', 'pick', 'next', 'custom-wrap', 'status']) ids['#wbs-wallpaper-' + id] = node();
-  ids['#wbs-wallpaper-interval'].value = '10'; ids['#wbs-wallpaper-minutes'].value = '10';
-  const requests = [];
-  let persisted = { mode: 'manual', directory: '', intervalMinutes: 10, current: '', paused: false };
-  const env = { alive: true, state: { open: false }, root: {}, document: { activeElement: null }, setBuildInterval() {},
-    themePane: { querySelector: id => ids[id], querySelectorAll: selector => selector.startsWith('input[name=') ? radios : [] },
-    toast: message => assert.fail(message), api: async (route, options) => {
-      requests.push({ route, options });
-      if (route.endsWith('/pick')) return { cancelled: true };
-      if (options?.body) persisted = { ...persisted, ...JSON.parse(options.body) };
-      return { ...persisted };
-    } };
-  vm.createContext(env); vm.runInContext(source.slice(start, end), env);
-  const flush = () => new Promise(resolve => setImmediate(resolve));
-  env.wireWallpaperRotation(); await flush();
-  radios[1].checked = true; radios[1].listeners.change();
-  assert.equal(ids['#wbs-wallpaper-random'].hidden, false);
-  assert.equal(ids['#wbs-wallpaper-manual'].hidden, true);
-  assert.equal(ids['#wbs-wallpaper-next'].disabled, true);
-  assert.equal(requests.some(r => r.route.endsWith('/pick')), false, 'first selection allows typing instead of forcing a native picker');
-  await env.loadWallpaperRotation();
-  assert.equal(ids['#wbs-wallpaper-random'].hidden, false, 'polling preserves the unsaved folder entry');
-  ids['#wbs-wallpaper-directory'].value = '/pictures';
-  ids['#wbs-wallpaper-directory'].listeners.change(); await flush();
-  assert.equal(persisted.mode, 'random'); assert.equal(persisted.directory, '/pictures');
-  ids['#wbs-wallpaper-interval'].value = 'custom'; ids['#wbs-wallpaper-interval'].listeners.change();
-  assert.equal(ids['#wbs-wallpaper-custom-wrap'].hidden, false);
-  ids['#wbs-wallpaper-minutes'].value = '17'; ids['#wbs-wallpaper-minutes'].listeners.change(); await flush();
-  assert.equal(persisted.intervalMinutes, 17);
-  ids['#wbs-wallpaper-pick'].listeners.click(); await flush();
-  assert.equal(persisted.directory, '/pictures', 'cancel leaves the chosen directory intact');
-  radios[0].checked = true; radios[0].listeners.change(); await flush();
-  assert.equal(persisted.mode, 'manual');
-  assert.equal(ids['#wbs-wallpaper-random'].hidden, true);
-  assert.equal(ids['#wbs-wallpaper-manual'].hidden, false);
+  const start = source.indexOf('    function buildThemePane()');
+  const end = source.indexOf('    function buildEnhancePane()', start);
+  const pane = source.slice(start, end);
+  assert.doesNotMatch(pane, /name="wbs-wallpaper-mode"|id="wbs-wallpaper-random"|id="wbs-wallpaper-directory"|id="wbs-wallpaper-interval"|id="wbs-wallpaper-manual"/);
+  assert.match(pane, /id="wbs-bg-upload"/);
+  assert.match(pane, /id="wbs-custom-wallpapers"/);
+  assert.doesNotMatch(source, /function wireWallpaperRotation|function loadWallpaperRotation|wallpaperRotationState/);
+  const daemonSrc = fs.readFileSync(path.join(__dirname, '../scripts/daemon.js'), 'utf8');
+  assert.match(daemonSrc, /\/api\/wallpaper-rotation/);
 });

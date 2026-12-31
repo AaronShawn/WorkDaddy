@@ -160,8 +160,8 @@ test('daemon and UI wire system, sun, and time schedule modes with i18n keys', (
   assert.match(inject, /id="wbs-theme-schedule-enabled"/);
   assert.match(inject, /name="wbs-theme-schedule-mode"/);
   assert.match(inject, /id="wbs-theme-schedule-status"/);
-  assert.match(inject, /id="wbs-theme-schedule-lat"/);
-  assert.match(inject, /id="wbs-theme-schedule-lon"/);
+  assert.doesNotMatch(inject, /id="wbs-theme-schedule-lat"|id="wbs-theme-schedule-lon"|id="wbs-theme-schedule-coords"/);
+  assert.match(inject, /value="sun"><span>日出日落<\/span>/);
   assert.match(inject, /id="wbs-theme-schedule-day-start"/);
   assert.match(inject, /id="wbs-theme-schedule-night-start"/);
 });

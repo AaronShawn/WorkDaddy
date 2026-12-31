@@ -15863,11 +15863,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<input type="time" id="wbs-theme-schedule-night-start" value="18:30" aria-label="夜晚开始时间" hidden>' +
         '<select id="wbs-theme-schedule-night-theme" aria-label="夜晚主题">' + scheduleThemeOpts + '</select>' +
         '</div>' +
-        '<div class="wbs-theme-schedule-coords" id="wbs-theme-schedule-coords" hidden>' +
-        '<input type="number" id="wbs-theme-schedule-lat" step="0.01" min="-66" max="66" placeholder="纬度" aria-label="纬度（留空自动）">' +
-        '<input type="number" id="wbs-theme-schedule-lon" step="0.01" min="-180" max="180" placeholder="经度" aria-label="经度（留空自动）">' +
-        '<span class="wbs-theme-schedule-hint">留空则按本机时区自动估算日出日落</span>' +
-        '</div>' +
         '</div></div>';
       themePane.innerHTML =
         (codeBuddyTheme ? '' : '<div class="wbs-pcard wbs-avatar-card">' +
@@ -15922,21 +15917,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<div class="wbs-ask-row">' +
         '<label class="wbs-ask-label" for="wbs-glass-enabled">毛玻璃<span class="wbs-ask-hint">独立于基础主题，可叠加在浅色/深色/护眼绿/赛博紫上</span></label>' +
         '<label class="wbs-switch"><input type="checkbox" id="wbs-glass-enabled" checked aria-label="毛玻璃"><span class="wbs-switch-slider"></span></label></div>' +
-        '<div id="wbs-glass-options">' +
-        '<div class="wbs-mask-row"><label class="wbs-blur-label" for="wbs-glass-template">玻璃模板<span class="wbs-blur-hint">对齐 dsh 预设的釉色与深浅方案</span></label>' +
-        '<select id="wbs-glass-template" aria-label="玻璃模板">' +
-        '<option value="auto">跟随基础主题</option><option value="nebula-dark">暗夜星云</option><option value="frosted-white">极简白</option>' +
-        '<option value="purple-mood">紫色心情</option><option value="mint-morning">翠色晨纱</option>' +
-        '<option value="light-wallpaper">浅色壁纸专用</option><option value="custom">自定义</option></select></div>' +
-        '<div class="wbs-mask-row" id="wbs-glass-custom-row" hidden>' +
-        '<label class="wbs-blur-label" for="wbs-glass-color">釉色 / 浓度<span class="wbs-blur-hint">自定义玻璃底色与不透明度</span></label>' +
-        '<input type="color" id="wbs-glass-color" value="#0a0a0a" disabled title="锁定为基础主题色" aria-label="玻璃釉色（跟随基础主题）">' +
-        '<input type="range" id="wbs-glass-alpha" min="0" max="100" step="1" value="66" aria-label="玻璃釉浓度">' +
-        '<span class="wbs-mask-val" id="wbs-glass-alpha-val">66%</span></div>' +
-        '<div class="wbs-mask-row">' +
-        '<label class="wbs-blur-label" for="wbs-glass-scheme">文字明暗<span class="wbs-blur-hint">跟随基础主题</span></label>' +
-        '<select id="wbs-glass-scheme" disabled title="锁定为基础主题色" aria-label="文字明暗（跟随基础主题）"><option value="dark">深色文字配色</option><option value="light">浅色文字配色</option></select></div>' +
-        '</div></div>') +
+        '</div>') +
         (codeBuddyTheme ? '' : '<div class="wbs-pcard wbs-wallpaper-card wbs-theme-managed" id="wbs-wallpaper-card" style="display:none">' +
         '<div class="wbs-pcard-title">壁纸</div>' +
         '<div class="wbs-bg-source">' +
@@ -15947,18 +15928,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<div class="wbs-wallpapers" id="wbs-wallpapers"><div class="wbs-wp-loading">壁纸加载中…</div></div>' +
         '</div>' +
         '<div class="wbs-bg-panel" data-src-panel="custom" style="display:none">' +
-        '<div class="wbs-wallpaper-mode" role="radiogroup" aria-label="壁纸模式">' +
-        '<label><input type="radio" name="wbs-wallpaper-mode" value="manual" checked>手动应用</label>' +
-        '<label><input type="radio" name="wbs-wallpaper-mode" value="random">文件夹随机</label>' +
-        '</div>' +
-        '<div id="wbs-wallpaper-random" hidden>' +
-        '<label class="wbs-wallpaper-label" for="wbs-wallpaper-directory">壁纸文件夹</label>' +
-        '<div class="wbs-wallpaper-folder"><input id="wbs-wallpaper-directory" type="text" placeholder="选择或填写文件夹路径" autocomplete="off" spellcheck="false"><button type="button" id="wbs-wallpaper-pick" class="wbs-wallpaper-button">选择文件夹</button></div>' +
-        '<div class="wbs-wallpaper-interval"><label for="wbs-wallpaper-interval">切换间隔</label><select id="wbs-wallpaper-interval"><option value="1">1 分钟</option><option value="3">3 分钟</option><option value="5">5 分钟</option><option value="10" selected>10 分钟</option><option value="30">30 分钟</option><option value="60">1 小时</option><option value="custom">自定义</option></select>' +
-        '<label id="wbs-wallpaper-custom-wrap" hidden><input type="number" id="wbs-wallpaper-minutes" min="1" max="1440" step="1" value="10" aria-label="自定义切换间隔（分钟）"><span>分钟</span></label></div>' +
-        '<div class="wbs-wallpaper-actions"><button type="button" id="wbs-wallpaper-next" class="wbs-wallpaper-button">立即换一张</button><span class="wbs-wallpaper-status" id="wbs-wallpaper-status" role="status" aria-live="polite"></span></div>' +
-        '<div class="wbs-wallpaper-hint">仅读取此文件夹内的 PNG / JPG / WebP，不复制或修改原文件；自动跳过超过 20MB 或 1600 万像素的图片。</div>' +
-        '</div><div id="wbs-wallpaper-manual">' +
         '<div class="wbs-bg-upload" id="wbs-bg-upload" title="点击选择图片，或拖拽到此处"><span class="wbs-bg-upload-ico">+</span><span>点击或拖拽上传壁纸</span><span class="wbs-bg-upload-hint">支持 PNG / JPG / WebP，自动压缩；可添加多张</span></div>' +
         '<div class="wbs-wallpapers wbs-custom-wallpapers" id="wbs-custom-wallpapers"><div class="wbs-wp-loading">壁纸加载中…</div></div>' +
         '<input type="file" id="wbs-theme-file" accept="image/png,image/jpeg,image/webp" style="display:none">' +
@@ -15973,7 +15942,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<input type="file" id="wbs-video-file" accept="video/mp4,video/webm" style="display:none">' +
         '</div>' +
         '</div>' +
-        '</div>' +
         '<div class="wbs-mask-row">' +
         '<label class="wbs-blur-label" for="wbs-mask-range">背景蒙版<span class="wbs-blur-hint">黑色半透明遮罩，压暗背景图</span></label>' +
         '<input type="range" id="wbs-mask-range" min="0" max="100" step="1" value="27">' +
@@ -15984,17 +15952,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<input type="range" id="wbs-bg-blur-range" min="0" max="100" step="1" value="0">' +
         '<span class="wbs-mask-val" id="wbs-bg-blur-val">0%</span>' +
         '</div>' +
-        '<div class="wbs-mask-row">' +
-        '<label class="wbs-blur-label" for="wbs-sidebar-blur-range">侧栏毛玻璃<span class="wbs-blur-hint">侧栏背景模糊，与主区分开调整，默认关闭</span></label>' +
-        '<input type="range" id="wbs-sidebar-blur-range" min="0" max="100" step="1" value="0">' +
-        '<span class="wbs-mask-val" id="wbs-sidebar-blur-val">0%</span>' +
         '</div>' +
-        '</div>' +
-        '<div class="wbs-pcard wbs-theme-managed" id="wbs-text-shadow-card" style="display:none">' +
-        '<div class="wbs-ask-row">' +
-        '<label class="wbs-ask-label" for="wbs-text-shadow">消息文字阴影<span class="wbs-ask-hint">增强壁纸上的消息文字辨识度</span></label>' +
-        '<label class="wbs-switch"><input type="checkbox" id="wbs-text-shadow" checked disabled><span class="wbs-switch-slider"></span></label>' +
-        '</div></div>' +
         '<div class="wbs-pcard wbs-settings-card wbs-panel-size-card" id="wbs-panel-size-card" style="display:none">' +
         '<div class="wbs-settings-row">' +
         '<span class="wbs-pcard-title">面板高度</span>' +
@@ -16823,13 +16781,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var gs = typeof glassStyleState !== 'undefined' ? glassStyleState : null;
       var visible = !!(sessState.themeTakeover && (!gs || gs.enabled !== false));
       card.style.display = visible ? '' : 'none';
-      var textCard = themePane.querySelector('#wbs-text-shadow-card');
-      if (textCard) textCard.style.display = visible ? '' : 'none';
-      var glassOpts = themePane.querySelector('#wbs-glass-options');
-      if (glassOpts) glassOpts.style.display = visible ? '' : 'none';
       if (visible && !card.__wbsLoaded) {
         card.__wbsLoaded = true;
-        loadWallpapers(); loadWallpaperRotation();
+        loadWallpapers();
       }
     }
 
@@ -16843,62 +16797,26 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
     }
 
-    // 独立毛玻璃开关与模板设置：与基础主题完全解耦，持久化在 daemon 的 glass-style.json。
-    function renderGlassStyleControls(els, st, effective) {
-      if (!st) return;
-      glassStyleState = st;
-      els.enabled.checked = st.enabled !== false;
-      var alpha = st.glassAlpha === undefined ? 66 : st.glassAlpha;
-      if (els.tpl) els.tpl.value = st.template || 'auto';
-      // 釉色锁定为基础主题默认色，只展示不可手动修改
-      if (els.color) {
-        els.color.value = (effective && effective.glassColor) || st.glassColor || '#0a0a0a';
-        els.color.disabled = true;
-      }
-      if (els.alpha) els.alpha.value = String(alpha);
-      if (els.alphaVal) els.alphaVal.textContent = alpha + '%';
-      if (els.scheme) {
-        var scheme = (effective && effective.scheme) || st.scheme;
-        els.scheme.value = scheme === 'light' ? 'light' : 'dark';
-        els.scheme.disabled = true;
-      }
-      if (els.customRow) els.customRow.hidden = st.template !== 'custom';
-      syncWallpaperCardVisibility(currentThemeId);
-    }
-    function bindGlassAlphaInput(els, saveGlassStyle) {
-      if (!els.alpha) return;
-      els.alpha.addEventListener('input', function () {
-        var pct = parseInt(this.value, 10) || 0;
-        if (els.alphaVal) els.alphaVal.textContent = pct + '%';
-        saveGlassStyle({ template: 'custom', glassAlpha: pct, glassColor: els.color ? els.color.value : '#0a0a0a' });
-      });
-    }
+    // 独立毛玻璃开关：与基础主题解耦，持久化在 daemon 的 glass-style.json；材质参数自动跟随基础主题，不再展示复杂高级项。
     function wireGlassControls() {
-      var els = {
-        enabled: themePane.querySelector('#wbs-glass-enabled'),
-        tpl: themePane.querySelector('#wbs-glass-template'),
-        color: themePane.querySelector('#wbs-glass-color'),
-        alpha: themePane.querySelector('#wbs-glass-alpha'),
-        alphaVal: themePane.querySelector('#wbs-glass-alpha-val'),
-        scheme: themePane.querySelector('#wbs-glass-scheme'),
-        customRow: themePane.querySelector('#wbs-glass-custom-row'),
-      };
-      if (!els.enabled) return;
-      var saveTimer = null;
-      function render(st, effective) { renderGlassStyleControls(els, st, effective); }
-      function saveGlassStyle(patch) {
-        clearTimeout(saveTimer);
-        saveTimer = setBuildTimeout(function () {
-          api('/api/glass-style', {
-            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch),
-          }).then(function (d) { if (d && d.style) render(d.style, d.effective); })
-            .catch(function (e) { toast('毛玻璃设置失败: ' + (e.message || e), true, root); });
-        }, 200);
+      var enabledEl = themePane.querySelector('#wbs-glass-enabled');
+      if (!enabledEl) return;
+      function applyStyle(st) {
+        if (!st) return;
+        glassStyleState = st;
+        enabledEl.checked = st.enabled !== false;
+        syncWallpaperCardVisibility(currentThemeId);
       }
-      els.enabled.addEventListener('change', function () { saveGlassStyle({ enabled: !!this.checked }); });
-      if (els.tpl) els.tpl.addEventListener('change', function () { saveGlassStyle({ template: this.value }); });
-      bindGlassAlphaInput(els, saveGlassStyle);
-      api('/api/glass-style').then(function (d) { if (d && d.style) render(d.style, d.effective); }).catch(function () {});
+      enabledEl.addEventListener('change', function () {
+        var enabled = !!enabledEl.checked;
+        enabledEl.disabled = true;
+        api('/api/glass-style', {
+          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled: enabled }),
+        }).then(function (d) { if (d && d.style) applyStyle(d.style); })
+          .catch(function (e) { enabledEl.checked = !enabled; toast('毛玻璃设置失败: ' + (e.message || e), true, root); })
+          .finally(function () { enabledEl.disabled = false; });
+      });
+      api('/api/glass-style').then(function (d) { if (d && d.style) applyStyle(d.style); }).catch(function () {});
     }
 
     // 主题 pane 事件绑定（元素在 buildThemePane 之后才存在，延迟到首次切换时绑定）
@@ -16922,24 +16840,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           themePane.querySelectorAll('input[name="wbs-robot-style"]').forEach(function (radio) { radio.closest('.wbs-theme-opt').classList.toggle('active', radio.checked); });
         });
       });
-      var shadowSwitch = themePane.querySelector('#wbs-text-shadow');
-      if (shadowSwitch) {
-        shadowSwitch.addEventListener('change', function () {
-          var enabled = shadowSwitch.checked;
-          shadowSwitch.disabled = true;
-          api('/api/theme-text-shadow', {
-            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled: enabled }),
-          }).then(function (d) { shadowSwitch.checked = d.enabled; }).catch(function (e) {
-            shadowSwitch.checked = !enabled;
-            toast('文字阴影设置失败: ' + (e.message || e), true, root);
-          }).finally(function () { shadowSwitch.disabled = false; });
-        });
-        api('/api/theme-text-shadow').then(function (d) {
-          shadowSwitch.checked = d.enabled;
-        }).catch(function (e) {
-          toast('读取文字阴影失败: ' + (e.message || e), true, root);
-        }).finally(function () { shadowSwitch.disabled = false; });
-      }
       var dockSwitch = themePane.querySelector('#wbs-fab-auto-dock');
       if (dockSwitch) {
         dockSwitch.checked = fabQuietMode.isEnabled();
@@ -16958,9 +16858,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var schedToggle = themePane.querySelector('#wbs-theme-schedule-enabled');
       var schedFields = themePane.querySelector('#wbs-theme-schedule-fields');
       var schedStatus = themePane.querySelector('#wbs-theme-schedule-status');
-      var schedCoords = themePane.querySelector('#wbs-theme-schedule-coords');
-      var schedLat = themePane.querySelector('#wbs-theme-schedule-lat');
-      var schedLon = themePane.querySelector('#wbs-theme-schedule-lon');
+      var lastSchedConfig = null;
       var schedDayStart = themePane.querySelector('#wbs-theme-schedule-day-start');
       var schedDayTheme = themePane.querySelector('#wbs-theme-schedule-day-theme');
       var schedNightStart = themePane.querySelector('#wbs-theme-schedule-night-start');
@@ -16977,10 +16875,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           if (opt) opt.classList.toggle('active', inp.checked);
         });
         var isTime = mode === 'time';
-        var isSun = mode === 'sun';
         if (schedDayStart) schedDayStart.hidden = !isTime;
         if (schedNightStart) schedNightStart.hidden = !isTime;
-        if (schedCoords) schedCoords.hidden = !isSun;
         themePane.querySelectorAll('.wbs-theme-schedule-row').forEach(function (row) {
           row.classList.toggle('with-time', isTime);
         });
@@ -17000,21 +16896,20 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       };
       var renderSchedule = function (s, resolved) {
         if (!s || !schedToggle) return;
+        lastSchedConfig = s;
         schedToggle.checked = !!s.enabled;
         if (schedFields) schedFields.hidden = !s.enabled;
         if (schedDayStart && s.dayStart) schedDayStart.value = s.dayStart;
         if (schedDayTheme && s.dayTheme) schedDayTheme.value = s.dayTheme;
         if (schedNightStart && s.nightStart) schedNightStart.value = s.nightStart;
         if (schedNightTheme && s.nightTheme) schedNightTheme.value = s.nightTheme;
-        if (schedLat) schedLat.value = s.lat === null || s.lat === undefined ? '' : String(s.lat);
-        if (schedLon) schedLon.value = s.lon === null || s.lon === undefined ? '' : String(s.lon);
         syncSchedModeUi(s.mode || 'system', resolved);
       };
       var saveSchedule = function (reason) {
         if (!schedToggle) return;
         var mode = getSchedMode();
-        var latVal = schedLat && schedLat.value.trim() !== '' ? schedLat.value.trim() : null;
-        var lonVal = schedLon && schedLon.value.trim() !== '' ? schedLon.value.trim() : null;
+        var latVal = lastSchedConfig && lastSchedConfig.lat !== undefined ? lastSchedConfig.lat : null;
+        var lonVal = lastSchedConfig && lastSchedConfig.lon !== undefined ? lastSchedConfig.lon : null;
         var payload = {
           enabled: !!schedToggle.checked,
           mode: mode,
@@ -17029,8 +16924,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         };
         if (schedFields) schedFields.hidden = !payload.enabled;
         syncSchedModeUi(mode, null);
-        // If user is typing only one coordinate in sun mode, wait until both are provided or cleared.
-        if (mode === 'sun' && reason === 'coord' && ((latVal === null) !== (lonVal === null))) return;
         schedToggle.disabled = true;
         api('/api/theme-schedule', {
           method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
@@ -17063,13 +16956,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         [schedDayStart, schedDayTheme, schedNightStart, schedNightTheme].forEach(function (el) {
           if (el) el.addEventListener('change', function () { if (schedToggle.checked) saveSchedule('config'); });
         });
-        [schedLat, schedLon].forEach(function (el) {
-          if (el) el.addEventListener('change', function () { if (schedToggle.checked) saveSchedule('coord'); });
-        });
         api('/api/theme-schedule').then(function (d) { renderSchedule(d.schedule, d.resolved); }).catch(function () {});
       }
       wireGlassControls();
-      wireWallpaperRotation();
       // 壁纸通过下方来源按钮管理，主题单选项使用 change 事件。
       themePane.addEventListener('click', function (e) {
         var t = e.target;
@@ -17207,7 +17096,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         }).catch(function () {});
       }
       bindBlurSlider('#wbs-bg-blur-range', '#wbs-bg-blur-val', '/api/blur', '毛玻璃设置失败');
-      bindBlurSlider('#wbs-sidebar-blur-range', '#wbs-sidebar-blur-val', '/api/sidebar-blur', '侧栏模糊设置失败');
       // 自定义背景图上传区：点击 / 拖拽
       var bgUpload = themePane.querySelector('#wbs-bg-upload');
       if (bgUpload) {
@@ -17272,110 +17160,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       // （开发调试入口已抽离至独立脚本 picker-internal.js，连点 logo 右侧按钮呼出）
     }
 
-    var wallpaperRotationState = null;
-    var wallpaperRotationBusy = false;
-    var wallpaperRotationDraft = false;
-    var wallpaperRotationReadSerial = 0;
-    function renderWallpaperRotation(info) {
-      if (!alive || !themePane || !info) return;
-      var previous = wallpaperRotationState;
-      wallpaperRotationState = info;
-      var random = info.mode === 'random';
-      if (random && (!previous || previous.mode !== 'random')) {
-        themePane.querySelectorAll('.wbs-bg-src').forEach(function (button) { button.classList.toggle('active', button.getAttribute('data-src') === 'custom'); });
-        themePane.querySelectorAll('.wbs-bg-panel').forEach(function (panel) { panel.style.display = panel.getAttribute('data-src-panel') === 'custom' ? '' : 'none'; });
-      }
-      themePane.querySelectorAll('input[name="wbs-wallpaper-mode"]').forEach(function (input) { input.checked = input.value === info.mode; });
-      var randomPanel = themePane.querySelector('#wbs-wallpaper-random');
-      var manualPanel = themePane.querySelector('#wbs-wallpaper-manual');
-      if (!randomPanel) return;
-      randomPanel.hidden = !random;
-      manualPanel.hidden = random;
-      var directory = themePane.querySelector('#wbs-wallpaper-directory');
-      if (document.activeElement !== directory) directory.value = info.directory || '';
-      directory.title = info.directory || '';
-      var interval = themePane.querySelector('#wbs-wallpaper-interval');
-      var minutes = themePane.querySelector('#wbs-wallpaper-minutes');
-      if (document.activeElement !== interval && document.activeElement !== minutes) {
-        interval.value = [1,3,5,10,30,60].indexOf(info.intervalMinutes) >= 0 ? String(info.intervalMinutes) : 'custom';
-        minutes.value = info.intervalMinutes;
-      }
-      themePane.querySelector('#wbs-wallpaper-custom-wrap').hidden = interval.value !== 'custom';
-      var status = themePane.querySelector('#wbs-wallpaper-status');
-      status.textContent = !info.directory ? '请选择壁纸文件夹' : info.error || (info.paused ? '已暂停，恢复毛玻璃主题后继续' : (info.current ? '当前：' + info.current : '等待应用壁纸'));
-      status.title = status.textContent;
-      status.dataset.error = info.error ? '1' : '0';
-      themePane.querySelector('#wbs-wallpaper-next').disabled = wallpaperRotationBusy || !random || !info.directory || info.paused;
-    }
-    function loadWallpaperRotation() {
-      if (!themePane || !themePane.querySelector('#wbs-wallpaper-random') || wallpaperRotationBusy || wallpaperRotationDraft) return;
-      var serial = ++wallpaperRotationReadSerial;
-      return api('/api/wallpaper-rotation').then(function (info) {
-        if (serial === wallpaperRotationReadSerial && !wallpaperRotationBusy) renderWallpaperRotation(info);
-      }).catch(function () {});
-    }
-    function wireWallpaperRotation() {
-      var panel = themePane.querySelector('#wbs-wallpaper-random');
-      if (!panel || panel.dataset.wired) return;
-      panel.dataset.wired = '1';
-      var directory = themePane.querySelector('#wbs-wallpaper-directory');
-      var interval = themePane.querySelector('#wbs-wallpaper-interval');
-      var minutes = themePane.querySelector('#wbs-wallpaper-minutes');
-      var pick = themePane.querySelector('#wbs-wallpaper-pick');
-      var next = themePane.querySelector('#wbs-wallpaper-next');
-      function busy(value) {
-        wallpaperRotationBusy = value;
-        wallpaperRotationReadSerial++;
-        themePane.querySelectorAll('input[name="wbs-wallpaper-mode"],#wbs-wallpaper-random input,#wbs-wallpaper-random select,#wbs-wallpaper-random button').forEach(function (node) { node.disabled = value; });
-        if (!value && wallpaperRotationState) next.disabled = wallpaperRotationState.mode !== 'random' || !wallpaperRotationState.directory || wallpaperRotationState.paused;
-      }
-      function choose() {
-        return api('/api/wallpaper-rotation/pick', { method: 'POST' }).then(function (info) {
-          if (!alive || info.cancelled) return false;
-          directory.value = info.directory;
-          return true;
-        });
-      }
-      function save(mode, shouldPick) {
-        if (wallpaperRotationBusy) return;
-        busy(true);
-        var prepare = shouldPick ? choose() : Promise.resolve(true);
-        return prepare.then(function (proceed) {
-          if (!proceed || !alive) return;
-          return api('/api/wallpaper-rotation', { method: 'POST', headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ mode: mode, directory: directory.value.trim(), intervalMinutes: Number(interval.value === 'custom' ? minutes.value : interval.value) })
-          }).then(function (info) { wallpaperRotationDraft = false; renderWallpaperRotation(info); });
-        }).catch(function (e) { if (alive) toast(e.message || '壁纸设置保存失败', true, root); })
-          .finally(function () { if (!alive) return; busy(false); if (wallpaperRotationState) renderWallpaperRotation(wallpaperRotationState); else loadWallpaperRotation(); });
-      }
-      themePane.querySelectorAll('input[name="wbs-wallpaper-mode"]').forEach(function (radio) {
-        radio.addEventListener('change', function () {
-          if (!radio.checked) return;
-          if (radio.value === 'random' && !directory.value.trim()) {
-            wallpaperRotationDraft = true;
-            renderWallpaperRotation(Object.assign({}, wallpaperRotationState, { mode: 'random', directory: '', current: '', paused: false }));
-            return;
-          }
-          wallpaperRotationDraft = false;
-          save(radio.value);
-        });
-      });
-      pick.addEventListener('click', function () { save('random', true); });
-      directory.addEventListener('change', function () { save('random'); });
-      interval.addEventListener('change', function () {
-        themePane.querySelector('#wbs-wallpaper-custom-wrap').hidden = interval.value !== 'custom';
-        if (interval.value === 'custom') { minutes.focus(); minutes.select(); } else save('random');
-      });
-      minutes.addEventListener('change', function () { save('random'); });
-      next.addEventListener('click', function () {
-        if (wallpaperRotationBusy) return;
-        busy(true);
-        api('/api/wallpaper-rotation/next', { method: 'POST' }).then(renderWallpaperRotation)
-          .catch(function (e) { if (alive) toast(e.message || '切换壁纸失败', true, root); }).finally(function () { busy(false); });
-      });
-      loadWallpaperRotation();
-    }
-    setBuildInterval(function () { if (state.open && themePane && themePane.style.display !== 'none') loadWallpaperRotation(); }, 15000);
 
     // 官方壁纸网格：加载 /api/wallpapers，渲染缩略图，点击切换背景图
     // file:// 页面无法直接 <img src="http://...">（Electron 拦截），改为 fetch → blob → objectURL 预览
@@ -17501,7 +17285,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
                 if (!r || !r.ok) throw new Error((r && r.error) || '切换壁纸失败');
                 toast('已应用壁纸「' + (card.getAttribute('title') || name) + '」', false, root);
                 loadWallpapers(true);
-                loadWallpaperRotation();
               }).catch(function (e) {
                 toast('切换壁纸失败: ' + (e.message || e), true, root);
               }).finally(function () { card.classList.remove('busy'); });
@@ -18332,7 +18115,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           toast('视频壁纸已应用', false, root);
         }
         loadWallpapers(true);
-        if (typeof loadWallpaperRotation === 'function') loadWallpaperRotation();
       }).catch(function (e) {
         toast('上传视频壁纸失败: ' + ((e && e.message) || e), true, root);
       });
@@ -18379,7 +18161,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
               if (!d || !d.ok) throw new Error((d && d.error) || '替换背景图失败');
               toast('已添加并应用自定义壁纸', false, root);
               loadThemes();
-              loadWallpaperRotation();
               // 刷新自定义壁纸网格（含选中态）与当前壁纸高亮
               loadWallpapers(true);
             });
@@ -24660,7 +24441,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-ask-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}',
     '.wbs-ask-label{display:flex;align-items:baseline;gap:6px;font-size:12px;color:var(--wb-color-text-secondary,#444);font-weight:600;min-width:0;line-height:1.3}',
     '.wbs-ask-hint{font-size:11px;color:#9a9a9a;font-weight:400}',
-    '.wbs-fab-settings .wbs-ask-row{margin-top:0}.wbs-fab-settings .wbs-ask-label{flex-direction:column;align-items:flex-start;gap:4px}.wbs-fab-settings .wbs-ask-hint{color:var(--wb-color-text-tertiary,#9a9a9a);line-height:1.5;overflow-wrap:anywhere}',
+    '.wbs-fab-settings .wbs-ask-row{margin-top:0}.wbs-fab-settings .wbs-ask-row + .wbs-ask-row{margin-top:10px;padding-top:8px;border-top:1px solid var(--wb-border-subtle,rgba(127,127,127,.14))}.wbs-fab-settings .wbs-ask-label{flex-direction:column;align-items:flex-start;gap:4px}.wbs-fab-settings .wbs-ask-hint{color:var(--wb-color-text-tertiary,#9a9a9a);line-height:1.5;overflow-wrap:anywhere}',
     '.wbs-robot-option{position:relative;text-align:center;line-height:normal}.wbs-robot-option input{position:absolute;opacity:0;width:1px;height:1px}.wbs-robot-option:has(input:focus-visible){outline:2px solid var(--wb-icon-secondary);outline-offset:1px}',
     '.wbs-switch{position:relative;display:inline-block;width:36px;height:20px;flex-shrink:0;cursor:pointer}',
     '.wbs-switch input{opacity:0;width:0;height:0}',

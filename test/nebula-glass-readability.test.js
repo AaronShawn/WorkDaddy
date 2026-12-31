@@ -191,10 +191,9 @@ test('sidebar blur is independently adjustable and defaults to off', () => {
   'sidebar blur variable');
   expectAll(nebula.colors['--wbs-glass-sidebar'], [/66%/], 'sidebar readability floor');
   expectAll(inject, [
-    /id="wbs-sidebar-blur-range" min="0" max="100" step="1" value="0"/,
     /bindBlurSlider\('#wbs-bg-blur-range', '#wbs-bg-blur-val', '\/api\/blur',/,
-    /bindBlurSlider\('#wbs-sidebar-blur-range', '#wbs-sidebar-blur-val', '\/api\/sidebar-blur',/,
-  ], 'two independent blur sliders');
+  ], 'main blur slider remains in simplified theme pane');
+  expectNone(inject, [/id="wbs-sidebar-blur-range"/], 'sidebar blur advanced slider removed from UI while backend stays');
 });
 
 test('popovers, file workbench and context menus share glass without blurring the page', () => {

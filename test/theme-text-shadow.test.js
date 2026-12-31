@@ -38,5 +38,6 @@ test('text color controls and their backend overrides have been removed', () => 
   const inject = fs.readFileSync(path.join(__dirname, '../scripts/inject.js'), 'utf8');
   const daemon = fs.readFileSync(path.join(__dirname, '../scripts/daemon.js'), 'utf8');
   assert.doesNotMatch(inject + daemon, /wbs-text-colors|themeTextColors|api\/theme-text-colors/);
-  assert.match(inject, /id="wbs-text-shadow" checked disabled/);
+  // 主题页不再展示永久禁用的文字阴影死开关；后端设置能力保留兼容
+  assert.doesNotMatch(inject, /id="wbs-text-shadow"|id="wbs-text-shadow-card"/);
 });

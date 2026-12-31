@@ -53,14 +53,15 @@ test('robot appearance restores per-profile preferences and rejects unknown styl
   assert.equal(style.get(), 'theme');
 });
 
-test('panel owns the brand and groups robot controls; message shadow is the last theme card', () => {
+test('panel owns the brand and groups robot controls; theme pane has no dead complex cards', () => {
   const source = fs.readFileSync(path.join(__dirname, '../scripts/inject.js'), 'utf8');
   assert.doesNotMatch(source, /function syncWindowLogo|class="wbs-ghbtn"/);
   assert.match(source, /class="wbs-brand" id="wbs-title"/);
   assert.match(source, /https:\/\/www\.workdaddy\.dev/);
   const start = source.indexOf('function buildThemePane()');
   const pane = source.slice(start, source.indexOf('wireThemePane();', start));
-  assert.ok(pane.indexOf('id="wbs-text-shadow-card"') > pane.indexOf('id="wbs-bg-blur-range"'));
+  assert.ok(pane.indexOf('id="wbs-panel-size-card"') > pane.indexOf('id="wbs-bg-blur-range"'));
+  assert.doesNotMatch(pane, /id="wbs-text-shadow"|id="wbs-text-shadow-card"|id="wbs-glass-template"|id="wbs-glass-alpha"|id="wbs-glass-scheme"|id="wbs-sidebar-blur-range"|id="wbs-wallpaper-random"/);
   const robot = pane.slice(pane.indexOf('wbs-fab-settings'), pane.indexOf('wbs-wallpaper-card'));
   assert.match(robot, /wbs-robot-style/);
   assert.match(robot, /wbs-fab-auto-dock/);

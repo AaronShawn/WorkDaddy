@@ -46,4 +46,5 @@ test('theme pane uses the requested blur labels and theme takeover switch', () =
   assert.match(inject, /'毛玻璃': 'Frosted glass'/);
   assert.doesNotMatch(inject, /背景毛玻璃<span class="wbs-blur-hint">0% 不调节背景图<\/span>/);
   assert.match(inject, /<label class="wbs-blur-label" for="wbs-bg-blur-range">主区毛玻璃/);
+  assert.doesNotMatch(inject, /id="wbs-sidebar-blur-range"/);
 });

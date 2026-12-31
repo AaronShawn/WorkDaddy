@@ -21,8 +21,8 @@ test('low-load mode disables page-wide glass, animations, wallpaper and video', 
 test('low-load mode also reduces background polling and glass defaults off', () => {
   assert.equal(DEFAULT_GLASS_STYLE.enabled, false);
   assert.match(inject, /function setBuildInterval\(fn, delay\) \{[\s\S]*?delay < 5000 && typeof lowLoadEnabled === 'function' && lowLoadEnabled\(\)[\s\S]*?if \(now - lastRunAt < 5000\) return;/);
-  assert.match(inject, /function refreshCtxOnly\(force\) \{\s*if \(!alive \|\| \(!force && \(document\.hidden \|\| lowLoadEnabled\(\)\)\)\) return;/);
-  assert.match(inject, /function refreshSumOnly\(force\) \{\s*if \(!alive \|\| \(!force && \(document\.hidden \|\| lowLoadEnabled\(\)\)\)\) return;/);
-  assert.match(inject, /var ctxTimer = setInterval\(function \(\) \{\s*if \(!alive \|\| document\.hidden \|\| lowLoadEnabled\(\)\) return;/);
-  assert.match(inject, /var sessionDirtySidebarTimer = setInterval\(function \(\) \{\s*if \(lowLoadEnabled\(\)\) return;\s*pollSessionDirtySidebar\(\);/);
+  assert.match(inject, /function refreshCtxOnly\(force\) \{\s*if \(!alive \|\| \(!force && \(document\.hidden \|\| \(typeof lowLoadEnabled === 'function' && lowLoadEnabled\(\)\)\)\)\) return;/);
+  assert.match(inject, /function refreshSumOnly\(force\) \{\s*if \(!alive \|\| \(!force && \(document\.hidden \|\| \(typeof lowLoadEnabled === 'function' && lowLoadEnabled\(\)\)\)\)\) return;/);
+  assert.match(inject, /var ctxTimer = setInterval\(function \(\) \{\s*if \(!alive \|\| document\.hidden \|\| \(typeof lowLoadEnabled === 'function' && lowLoadEnabled\(\)\)\) return;/);
+  assert.match(inject, /var sessionDirtySidebarTimer = setInterval\(function \(\) \{\s*if \(typeof lowLoadEnabled === 'function' && lowLoadEnabled\(\)\) return;\s*pollSessionDirtySidebar\(\);/);
 });

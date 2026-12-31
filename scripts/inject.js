@@ -16557,7 +16557,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         ctxCapsule.title = parts.join('\n');
       }
       function refreshCtxOnly(force) {
-        if (!alive || (!force && (document.hidden || lowLoadEnabled()))) return;
+        if (!alive || (!force && (document.hidden || (typeof lowLoadEnabled === 'function' && lowLoadEnabled())))) return;
         var sid = typeof acActiveConversationId === 'function' ? acActiveConversationId() : '';
         ctxLastSid = sid;
         if (!sid) {
@@ -16580,7 +16580,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         }).catch(function () {});
       }
       function refreshSumOnly(force) {
-        if (!alive || (!force && (document.hidden || lowLoadEnabled()))) return;
+        if (!alive || (!force && (document.hidden || (typeof lowLoadEnabled === 'function' && lowLoadEnabled())))) return;
         api('/api/usage/summary?includeSubagents=1').then(function (d) {
           if (!alive || !d || !d.ok) return;
           ctxLastSumData = d;
@@ -16602,7 +16602,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         onTokenStats();
       });
       var ctxTimer = setInterval(function () {
-        if (!alive || document.hidden || lowLoadEnabled()) return;
+        if (!alive || document.hidden || (typeof lowLoadEnabled === 'function' && lowLoadEnabled())) return;
         var sid = typeof acActiveConversationId === 'function' ? acActiveConversationId() : '';
         if (sid !== ctxLastSid) refreshCtxOnly(false);
       }, 1500);
@@ -17730,7 +17730,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     bindSessionDirtyMonitor();
     pollSessionDirtySidebar();
     var sessionDirtySidebarTimer = setInterval(function () {
-      if (lowLoadEnabled()) return;
+      if (typeof lowLoadEnabled === 'function' && lowLoadEnabled()) return;
       pollSessionDirtySidebar();
     }, 5000);
     registerDisposer(function () {

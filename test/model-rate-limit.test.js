@@ -93,9 +93,11 @@ test('cap statistics subscribe without auto-continue, catch terminal warnings an
   const records = [];
   let tick;
   let cleared = false;
+  let fakeNow = 1000000;
   const observer = inject.createModelRateLimitObserver({
     discover: () => controllers,
     record: value => records.push(value),
+    now: () => fakeNow,
     setInterval: fn => { tick = fn; return 123; },
     clearInterval: id => { assert.equal(id, 123); cleared = true; },
   });
@@ -114,11 +116,92 @@ test('cap statistics subscribe without auto-continue, catch terminal warnings an
   assert.equal(records.length, 2, 'retry the sanitized cap after a transient error clears');
   controllers = [];
   tick();
-  assert.equal(listeners.size, 0, 'unmounted controllers are unsubscribed');
+  assert.equal(listeners.size, 1, 'issue #43: controller leaving DOM stays subscribed while warm');
+  // New rate limit arriving while session 1 is backgrounded is recorded immediately.
+  state = { ...state, error: capError({ requestId: 'bg-req-1' }) };
+  for (const fn of [...listeners]) fn();
+  assert.ok(records.some(r => r.assistantId === 'bg-req-1' && r.errorCode === 6004));
+  // Stale, inactive background controller is eventually released after TTL.
+  fakeNow += 31 * 60 * 1000;
+  tick();
+  assert.equal(listeners.size, 0, 'stale background controller is unsubscribed after inactivity TTL');
+  const beforeDestroy = records.length;
   observer.destroy();
   assert.equal(cleared, true);
   tick();
-  assert.equal(records.length, 2, 'disposed timers cannot report');
+  assert.equal(records.length, beforeDestroy, 'disposed timers cannot report');
+});
+
+test('background session limits are caught by 5s heartbeat even if store events are missed, and cache is bounded', () => {
+  let now = 5000000;
+  const subs = new Map();
+  const states = new Map();
+  function makeController(id) {
+    return { conversationId: id, sessionStore: {
+      getState() { return states.get(id) || { model: 'm-1' }; },
+      subscribe(fn) { subs.set(id, fn); return () => subs.delete(id); },
+    } };
+  }
+  const a = makeController('session-A');
+  const b = makeController('session-B');
+  // A is restored with an already-existing historical error: treated as baseline on first bind, not reported
+  states.set('session-A', { model: 'm-1', error: capError({ requestId: 'baseline-A' }) });
+  states.set('session-B', { model: 'm-1' });
+  let visible = [a];
+  const records = [];
+  let tick;
+  const observer = inject.createModelRateLimitObserver({
+    discover: () => visible,
+    record: (r) => records.push(r),
+    now: () => now,
+    maxCachedControllers: 3,
+    staleMs: 10 * 60 * 1000,
+    setInterval: (fn) => { tick = fn; return 7; },
+    clearInterval() {},
+  });
+  assert.equal(records.length, 0, 'restored pre-existing error on first bind is baseline only');
+  // Switch foreground from A to B: A leaves DOM but must remain subscribed with its baseline
+  visible = [b];
+  tick();
+  assert.ok(subs.has('session-A') && subs.has('session-B'));
+  assert.ok(!records.some(r => r.assistantId === 'baseline-A'), 'baseline error never reported while in background');
+  // A hits a NEW 6004 in background; simulate missed store notification -> 5s heartbeat catches it
+  states.set('session-A', { model: 'm-1', error: capError({ requestId: 'bg-heartbeat-A' }) });
+  tick();
+  assert.ok(records.some(r => r.conversationId === 'session-A' && r.assistantId === 'bg-heartbeat-A'), 'heartbeat records background limit even without store event');
+
+  // Cache cap: introduce 5 more distinct sessions one by one so 7 total exceed maxCachedControllers=3.
+  // Keep A actively notifying so its lastEventAt stays newest among cold entries.
+  for (let i = 0; i < 5; i++) {
+    now += 10000;
+    const c = makeController('extra-' + i);
+    states.set('extra-' + i, { model: 'm-1' });
+    visible = [c];
+    tick();
+    now += 1;
+    subs.get('session-A') && (states.set('session-A', { model: 'm-1', error: capError({ requestId: 'active-A-' + i }) }), subs.get('session-A')());
+  }
+  assert.ok(subs.size <= 3, 'cached subscriptions stay within maxCachedControllers cap, got ' + subs.size);
+  observer.destroy();
+  assert.equal(subs.size, 0, 'destroy unsubscribes all cached controllers');
+});
+
+test('unusable sessionStore does not cause infinite resubscribe loops', () => {
+  let throwCount = 0, subCount = 0;
+  const broken = { conversationId: 'broken', sessionStore: {
+    getState() { throwCount++; throw new Error('store disposed'); },
+    subscribe() { subCount++; return () => {}; },
+  } };
+  let tick;
+  const observer = inject.createModelRateLimitObserver({
+    discover: () => [broken],
+    record() { throw new Error('should not record'); },
+    setInterval: (fn) => { tick = fn; return 1; },
+    clearInterval() {},
+  });
+  for (let i = 0; i < 20; i++) tick();
+  assert.ok(subCount <= 6, 'broken store is not re-subscribed forever: subCount=' + subCount);
+  observer.destroy();
 });
 
 test('model usage limit observer records business code 6000 separately', () => {

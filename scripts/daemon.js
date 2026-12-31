@@ -742,6 +742,9 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         恢复/手动覆盖）；账号面板展示所有本机账号免费模型剩余额度；新增全历史 Token 增量索引、
 //         标题栏上下文胶囊与活动热力图，并优化后台同步与 JSONL 解析开销；兼容 WorkBuddy 5.14.1+
 //         macOS 开发模式 CDP 启动与 dev 认证文件（issue #47/#48）。
+// 1.17.0：积分到期弹层层级与实色背景修复；主题页精简复杂/死控件；低负载真正关闭壁纸毛玻璃并降频；
+//         默认隐藏 5.14+ 性能监控浮窗（可开关）；模型限频后台会话持续记录；增强页新增额外请求分项开关、
+//         关于页自动更新开关（手动操作不受限）；Token 用量新增日下钻、实时请求、续航估算与多格式导出。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
 const DAEMON_VERSION = '1.17.0';
 const DAEMON_BUILD_ID = 'release-1.17.0-usage-export-ui-fixes';

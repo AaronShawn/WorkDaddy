@@ -181,3 +181,50 @@ test('fork route accepts a shared session row for the current account', () => {
   const route = daemonSource.slice(start, end);
   assert.match(route, /FROM sessions WHERE id = \? AND \(user_id = \? OR user_id = ''\) AND deleted_at IS NULL AND COALESCE\(is_background_automation, 0\) = 0 LIMIT 1;/);
 });
+
+test('quick-export footer button is opt-in (off by default), removable on disable, and idempotent when on', () => {
+  const sStart = injectSource.indexOf('    var QUICK_EXPORT_BUTTON_KEY');
+  const sEnd = injectSource.indexOf('    var RATE_LIMIT_AUTO_DISMISS_KEY', sStart);
+  assert.ok(sStart > 0 && sEnd > sStart);
+  const store = new Map();
+  const ls = { getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) };
+  const rCtx = { localStorage: ls };
+  vm.runInNewContext(injectSource.slice(sStart, sEnd) + '\nthis.r = readQuickExportButtonEnabled; this.w = writeQuickExportButtonEnabled;', rCtx);
+  assert.equal(rCtx.r(), false, 'default is off to keep chat footer clean');
+  rCtx.w(true);
+  assert.equal(rCtx.r(), true);
+  rCtx.w(false);
+  assert.equal(rCtx.r(), false);
+
+  const bStart = injectSource.indexOf('    function syncQuickExportButtons()');
+  const bEnd = injectSource.indexOf('    listen(document, \'click\', function (event) {\n      var btn = event.target && event.target.closest && event.target.closest(\'.wbs-quick-export-button\');', bStart);
+  assert.ok(bStart > 0 && bEnd > bStart);
+  const buttons = [];
+  const feedback = { querySelector: (sel) => sel === '.wbs-quick-export-button' ? (buttons[0] || null) : null, firstChild: null };
+  const footer = { querySelector: () => feedback };
+  const fakeDoc = { querySelectorAll: (sel) => sel === '.wbs-quick-export-button' ? buttons.slice() : [footer] };
+  const ctx = {
+    sessState: { quickExportButton: false },
+    document: fakeDoc,
+    el(tag, cls) {
+      const node = { tag, cls, className: cls, type: '', innerHTML: '', title: '', setAttribute() {}, remove() { const i = buttons.indexOf(node); if (i >= 0) buttons.splice(i, 1); } };
+      return node;
+    },
+  };
+  // feedback.appendChild / insertBefore helper
+  feedback.appendChild = (b) => { buttons.push(b); };
+  feedback.insertBefore = (b) => { buttons.unshift(b); };
+  vm.createContext(ctx);
+  vm.runInContext(injectSource.slice(bStart, bEnd), ctx);
+  ctx.sessState.quickExportButton = false;
+  vm.runInContext('syncQuickExportButtons()', ctx);
+  assert.equal(buttons.length, 0, 'disabled: no export buttons injected');
+  ctx.sessState.quickExportButton = true;
+  vm.runInContext('syncQuickExportButtons()', ctx);
+  assert.equal(buttons.length, 1, 'enabled: one export icon injected');
+  vm.runInContext('syncQuickExportButtons()', ctx);
+  assert.equal(buttons.length, 1, 'rescan keeps button unique');
+  ctx.sessState.quickExportButton = false;
+  vm.runInContext('syncQuickExportButtons()', ctx);
+  assert.equal(buttons.length, 0, 'turning switch off removes already injected buttons');
+});

@@ -338,3 +338,50 @@ test('usage-index streams lines that span read chunks without losing data', asyn
     try { fs.rmSync(env.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch (_) {}
   }
 });
+
+test('getDayBreakdown and getContext dual cache metrics reflect indexed rows with read-only connection reuse', async () => {
+  const env = makeTempEnv();
+  const { localDayString } = require('../scripts/usage-normalize.js');
+  try {
+    const db = new DatabaseSync(env.dbPath);
+    db.prepare('INSERT INTO sessions(id, user_id, title, custom_title, context_window, deleted_at) VALUES (?, ?, ?, ?, ?, NULL)').run('sess-dc', 'acct-a', 'Dual', '', 200000);
+    db.prepare('INSERT INTO session_usage VALUES (?, ?, ?, ?, ?)').run('sess-dc', 50000, 200000, Date.now(), '{}');
+    db.close();
+
+    const base = Date.now() - 3600000;
+    const mk = (ts, model, input, cr, out) => JSON.stringify({ timestamp: ts, model, message: { usage: { input_tokens: input, output_tokens: out, cache_read_input_tokens: cr } } });
+    fs.writeFileSync(path.join(env.projectsDir, 'sess-dc.jsonl'), mk(base, 'model-old', 1000, 600, 100) + '\n' + mk(base + 60000, 'model-new', 2000, 1000, 200) + '\n');
+    const subDir = path.join(env.projectsDir, 'sess-dc', 'subagents');
+    fs.mkdirSync(subDir, { recursive: true });
+    fs.writeFileSync(path.join(subDir, 'child-9.jsonl'), mk(base + 120000, 'sub-model', 500, 250, 50) + '\n');
+
+    const index = createUsageIndex({ dataRoot: env.dataRoot, dbPath: env.dbPath, dataDir: env.dataDir });
+    try {
+      index.startSync({ bypassThrottle: true });
+      const st = await waitForWorkerIdle(index);
+      assert.equal(st.state, 'ready');
+
+      const day = localDayString(base);
+      const dd = index.getDayBreakdown({ day, includeSubagents: false });
+      assert.equal(dd.models.length >= 1, true);
+      const newRow = dd.models.find(m => m.model === 'model-new');
+      assert.ok(newRow, 'day breakdown includes model-new');
+      assert.equal(newRow.input, 2000);
+      assert.equal(dd.totals.input, 3000, 'model-old + model-new input without subagent');
+
+      const ctx = index.getContext('sess-dc');
+      assert.equal(ctx.available, true);
+      assert.equal(ctx.used, 50000);
+      assert.ok(ctx.sessionCache, 'sessionCache populated');
+      assert.ok(ctx.sessionCache.calls >= 2);
+      assert.ok(ctx.lastTurnCache && ctx.lastTurnCache.model === 'model-new', 'lastTurnCache tracks latest main-session model, got ' + JSON.stringify(ctx.lastTurnCache));
+      // Context cache returns cached object on immediate second call (no error, consistent shape)
+      const ctx2 = index.getContext('sess-dc');
+      assert.equal(ctx2.used, 50000);
+    } finally {
+      index.shutdown();
+    }
+  } finally {
+    fs.rmSync(env.dir, { recursive: true, force: true });
+  }
+});

@@ -1425,12 +1425,28 @@ function normalizeAutoContinueError(error) {
 // Cap statistics have their own read-only subscription. Auto-continue may be
 // disabled or detach a finished reply before its terminal error arrives.
 function createModelRateLimitObserver(options) {
+  // issue #43：切到其他会话后，原会话 controller 离开 DOM 但 sessionStore 仍在后台推进。
+  // 这里保留已发现 controller 的订阅（容量上限 64、长时间不在前台且无活动自动解绑），
+  // 首次绑定基线逻辑保持不变，避免切号/恢复会话后把历史错误补报到当前账号。
   var bindings = new Map();
+  var broken = typeof WeakSet !== 'undefined' ? new WeakSet() : null;
   var alive = true;
+  var maxCached = Number(options.maxCachedControllers) > 0 ? Number(options.maxCachedControllers) : 64;
+  var staleMs = Number(options.staleMs) > 0 ? Number(options.staleMs) : 30 * 60 * 1000;
+  function nowMs() { return typeof options.now === 'function' ? options.now() : Date.now(); }
+  function validStore(controller) {
+    return !!(controller && controller.sessionStore && typeof controller.sessionStore.getState === 'function');
+  }
+  function dropBinding(controller, binding) {
+    try { if (binding && binding.unsubscribe) binding.unsubscribe(); } catch (_) {}
+    bindings.delete(controller);
+  }
   function inspect(controller, binding) {
-    if (!alive) return;
+    if (!alive || !binding) return;
+    if (!validStore(controller)) { binding.invalid = true; return; }
     try {
       var state = controller.sessionStore.getState() || {};
+      binding.failures = 0;
       var found = null;
       [state.error, state.warning].forEach(function (error) {
         var normalized = normalizeAutoContinueError(error);
@@ -1468,30 +1484,70 @@ function createModelRateLimitObserver(options) {
       // Keep the sanitized cap after WorkBuddy clears a transient error, so a
       // temporary local API failure can retry on the next discovery heartbeat.
       if (binding.latest) options.record(binding.latest);
+    } catch (_) {
+      binding.failures = (binding.failures || 0) + 1;
+    }
+  }
+  function ensureBinding(controller, inDom) {
+    if (!validStore(controller) || (broken && broken.has(controller))) return null;
+    var binding = bindings.get(controller);
+    if (binding) {
+      if (inDom) binding.lastSeenInDom = nowMs();
+      return binding;
+    }
+    binding = { baselineCaptured: false, baselineSignature: '', failures: 0, lastSeenInDom: inDom ? nowMs() : 0, lastEventAt: 0 };
+    bindings.set(controller, binding);
+    try {
+      binding.unsubscribe = controller.sessionStore.subscribe(function () {
+        if (!alive) return;
+        binding.lastEventAt = nowMs();
+        inspect(controller, binding);
+      });
     } catch (_) {}
+    return binding;
   }
   function refresh() {
     if (!alive) return;
     var controllers;
-    try { controllers = options.discover() || []; } catch (_) { return; }
-    var seen = new Set(controllers);
+    try { controllers = options.discover() || []; } catch (_) { controllers = null; }
+    var domSet = controllers ? new Set(controllers) : null;
+    var now = nowMs();
+    var toDrop = [];
+    // 1) 先清理失效或超时不再活跃的缓存订阅，再决定本轮订阅与兜底 inspect
     bindings.forEach(function (binding, controller) {
-      if (seen.has(controller)) return;
-      try { if (binding.unsubscribe) binding.unsubscribe(); } catch (_) {}
-      bindings.delete(controller);
-    });
-    controllers.forEach(function (controller) {
-      if (!controller || !controller.sessionStore || typeof controller.sessionStore.getState !== 'function') return;
-      var binding = bindings.get(controller);
-      if (!binding) {
-        binding = {};
-        bindings.set(controller, binding);
-        try {
-          binding.unsubscribe = controller.sessionStore.subscribe(function () { inspect(controller, binding); });
-        } catch (_) {}
+      var inDom = !!(domSet && domSet.has(controller));
+      if (inDom) binding.lastSeenInDom = now;
+      var lastActive = Math.max(Number(binding.lastSeenInDom) || 0, Number(binding.lastEventAt) || 0);
+      var stale = !inDom && lastActive > 0 && (now - lastActive) > staleMs;
+      if (binding.invalid || (binding.failures || 0) >= 5) {
+        if (broken) broken.add(controller);
+        toDrop.push([controller, binding]);
+      } else if (stale) {
+        toDrop.push([controller, binding]);
       }
-      inspect(controller, binding);
     });
+    toDrop.forEach(function (pair) { dropBinding(pair[0], pair[1]); });
+
+    // 2) 前台新发现 controller 建立订阅（同一对象复用已有 binding，不重置 baseline）
+    if (controllers) {
+      controllers.forEach(function (controller) { ensureBinding(controller, true); });
+    }
+    // 3) 容量上限：在纳入本轮前台订阅后统一收敛；优先淘汰不在当前 DOM 里最久未活跃的后台 controller
+    if (bindings.size > maxCached) {
+      var cold = [];
+      bindings.forEach(function (binding, controller) {
+        if (domSet && domSet.has(controller)) return;
+        cold.push({ controller: controller, binding: binding, activeAt: Math.max(Number(binding.lastSeenInDom) || 0, Number(binding.lastEventAt) || 0) });
+      });
+      cold.sort(function (a, b) { return a.activeAt - b.activeAt; });
+      for (var ci = 0; ci < cold.length && bindings.size > maxCached; ci++) {
+        dropBinding(cold[ci].controller, cold[ci].binding);
+      }
+    }
+    // 4) 对全部保留绑定（前台 + 后台缓存）各做一次兜底 inspect，保证 5s 心跳能补记遗漏的限频
+    var list = [];
+    bindings.forEach(function (binding, controller) { list.push([controller, binding]); });
+    list.forEach(function (pair) { inspect(pair[0], pair[1]); });
   }
   refresh();
   var timer = options.setInterval(refresh, 5000);

@@ -3332,6 +3332,21 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '已切换到同步会话': 'Switched to sync sessions', '切换同步方式失败: ': 'Failed to change sync mode: ',
     '会话 ': 'Session ', '同步方式': 'Sync mode',
     '低负载模式': 'Low load mode', '关闭毛玻璃、动画与视频壁纸，降低后台刷新频率': 'Turn off frosted glass, animations and video wallpaper, and reduce background refresh frequency',
+    '额外请求': 'Extra requests',
+    '刷新备份账号登录': 'Refresh backup account logins', '打开面板时刷新备份账号凭据': 'Refresh backup account credentials when opening the panel',
+    '当前账号签到同步': 'Sync current account check-in', '打开面板时同步当前账号今日签到状态': 'Sync today\'s check-in status of the current account when opening the panel',
+    '自动化定时任务': 'Scheduled automations', '让已开启自动运行的自动化任务按计划执行': 'Let automations with auto-run enabled run on schedule',
+    '公开任务目录': 'Public task catalog', '打开自动化页时加载公开任务模板': 'Load public task templates when opening the automation tab',
+    '账号积分查询': 'Account credits query', '打开面板时查询各账号积分与今日用量': 'Query credits and today\'s usage for each account when opening the panel',
+    '模型额度查询': 'Model quota query', '对话期间查询模型额度与账单': 'Query model quota and billing during conversations',
+    '积分到期轮换提醒': 'Credit expiry rotation reminder', '会话结束后检查即将过期的积分': 'Check expiring credits after a session ends',
+    '成长任务数据': 'Growth task data', '打开面板并定时查询成长进度与今日活跃': 'Query growth progress and today\'s activity when opening the panel and on a timer',
+    '公开任务目录已关闭': 'Public task catalog is turned off', '账号积分查询已关闭': 'Account credits query is turned off',
+    '自动检查更新': 'Check for updates automatically', '启动后及每 6 小时检查新版本，打开面板时也会检查': 'Check for new versions at startup, every 6 hours, and when opening the panel',
+    '检测到更新自动更新': 'Install updates automatically', '发现新版本后自动下载、安装并重启服务': 'Automatically download, install and restart the service when a new version is found',
+    '检查更新': 'Check for updates', '发现新版本': 'New version found', '自动检查更新已关闭': 'Automatic update check is turned off', '正在检查更新…': 'Checking for updates…',
+    '自动更新失败，可重试': 'Automatic update failed; you can retry', '已开启自动更新，开始下载 v': 'Auto update is on; downloading v',
+    '自动更新': 'Automatic updates', '自动检查更新已开启': 'Automatic update check is on', '正在自动更新…': 'Updating automatically…',
     '低负载模式已开启': 'Low load mode enabled', '低负载模式已关闭': 'Low load mode disabled',
     '恢复备份': 'Restore backup', '正在恢复备份…': 'Restoring backup…', '已恢复共享池备份并关闭共享会话池': 'Shared pool backup restored; shared pool disabled', '恢复备份失败: ': 'Restore backup failed: ',
     '恢复备份需要确认': 'Restoring the backup requires confirmation', '请先完全退出客户端后再恢复共享池备份': 'Fully quit the client before restoring the shared pool backup', '没有可恢复的共享池备份': 'No shared pool backup available',
@@ -4321,6 +4336,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         ? wbsTranslateString('估算值仅供参考', WBS_LANGUAGE) : '';
     }
     function refreshUsageQuota(force) {
+      if (typeof extraRequestOff === 'function' && extraRequestOff('modelQuota')) return;
       var now = Date.now();
       if (!force && conversationUsage.quotaAt && now - conversationUsage.quotaAt < MODEL_QUOTA_REFRESH_MS) {
         renderUsageQuota();
@@ -5822,12 +5838,26 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         writeRateLimitAutoDismiss(sessState.rateLimitAutoDismiss);
       });
     }
+    var EXTRA_REQUEST_OPTIONS = [
+      { feature: 'refreshTokens', key: 'extraRefreshTokensEnabled', id: 'wbs-extra-refresh-tokens', title: '刷新备份账号登录', hint: '打开面板时刷新备份账号凭据' },
+      { feature: 'checkinSync', key: 'extraCheckinSyncEnabled', id: 'wbs-extra-checkin-sync', title: '当前账号签到同步', hint: '打开面板时同步当前账号今日签到状态' },
+      { feature: 'automationSchedule', key: 'extraAutomationScheduleEnabled', id: 'wbs-extra-automation-schedule', title: '自动化定时任务', hint: '让已开启自动运行的自动化任务按计划执行' },
+      { feature: 'automationDiscovery', key: 'extraAutomationDiscoveryEnabled', id: 'wbs-extra-automation-discovery', title: '公开任务目录', hint: '打开自动化页时加载公开任务模板' },
+      { feature: 'credits', key: 'extraCreditsEnabled', id: 'wbs-extra-credits', title: '账号积分查询', hint: '打开面板时查询各账号积分与今日用量' },
+      { feature: 'modelQuota', key: 'extraModelQuotaEnabled', id: 'wbs-extra-model-quota', title: '模型额度查询', hint: '对话期间查询模型额度与账单' },
+      { feature: 'creditRotation', key: 'extraCreditRotationEnabled', id: 'wbs-extra-credit-rotation', title: '积分到期轮换提醒', hint: '会话结束后检查即将过期的积分' },
+      { feature: 'growth', key: 'extraGrowthEnabled', id: 'wbs-extra-growth', title: '成长任务数据', hint: '打开面板并定时查询成长进度与今日活跃' },
+    ];
+    function extraRequestOff(feature) {
+      return !!(typeof sessState !== 'undefined' && sessState && sessState.extraRequests && sessState.extraRequests[feature] === false);
+    }
     var sessState = {
       stash: true,
       messageNav: readMessageNavigationEnabled(),
       usageSummary: conversationUsageEnabled,
       fork: readForkEnabled(),
       rateLimitAutoDismiss: readRateLimitAutoDismiss(),
+      extraRequests: { refreshTokens: true, checkinSync: true, automationSchedule: true, automationDiscovery: true, credits: true, modelQuota: true, creditRotation: true, growth: true },
       phrase: true,
       themeTakeover: CAPS.themeTakeover !== false,
       phrases: [],
@@ -5858,6 +5888,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (swU) swU.checked = !!conversationUsageEnabled;
       if (swF) swF.checked = !!sessState.fork;
       if (swR) swR.checked = !!sessState.rateLimitAutoDismiss;
+      if (typeof EXTRA_REQUEST_OPTIONS !== 'undefined') EXTRA_REQUEST_OPTIONS.forEach(function (opt) {
+        sessState.extraRequests[opt.feature] = d[opt.key] !== false;
+        var box = pane0 && pane0.querySelector('#' + opt.id);
+        if (box) box.checked = sessState.extraRequests[opt.feature] !== false;
+      });
       if (swP) swP.checked = !!sessState.phrase;
       var themeSwitch = themePane && themePane.querySelector('#wbs-theme-takeover');
       if (themeSwitch) themeSwitch.checked = sessState.themeTakeover;
@@ -8721,6 +8756,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var automationDiscoveryPromise = null;
     function preloadAutomationDiscovery() {
       if (automationDiscoveryPromise) return automationDiscoveryPromise;
+      if (typeof extraRequestOff === 'function' && extraRequestOff('automationDiscovery')) return Promise.resolve({ ok: false, disabled: true, tasks: [] });
       automationDiscoveryPromise = api('/api/automations/discovery?refresh=1').finally(function () { automationDiscoveryPromise = null; });
       return automationDiscoveryPromise;
     }
@@ -11772,6 +11808,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (button) { button.disabled = true; button.classList.add('is-loading'); button.querySelector('span').textContent = '正在发现…'; }
         return preloadAutomationDiscovery().then(function (result) {
           automationState.discovery = result;
+          if (result && result.disabled) automationState.discoveryError = '公开任务目录已关闭';
           render();
           return result;
         }).catch(function (error) {
@@ -14983,6 +15020,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<label class="wbs-switch" title="开启后仍有确认弹窗时自动替你点「允许」，所有自动批准记录在审计日志"><input type="checkbox" id="wbs-nd-auto"><span class="wbs-switch-slider"></span></label>' +
         '</div>' +
         '</div>' +
+        '<div class="wbs-pcard" id="wbs-extra-requests-card">' +
+        '<div class="wbs-pcard-title">额外请求</div>' +
+        EXTRA_REQUEST_OPTIONS.map(function (opt) {
+          return '<div class="wbs-nd-row">' +
+            '<span class="wbs-nd-title">' + opt.title + '</span>' +
+            '<span class="wbs-nd-hint">' + opt.hint + '</span>' +
+            '<label class="wbs-switch" title="' + opt.hint + '"><input type="checkbox" id="' + opt.id + '" checked><span class="wbs-switch-slider"></span></label>' +
+            '</div>';
+        }).join('') +
+        '</div>' +
         '<div class="wbs-pcard" id="wbs-ac-card">' +
         '<div class="wbs-pcard-title">会话<span class="wbs-pcard-sub" id="wbs-ac-status"></span></div>' +
         '<div class="wbs-nd-row" id="wbs-ac-row">' +
@@ -15161,6 +15208,21 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             '</div>' +
           '</div>' +
         '</div>' +
+        '<div class="wbs-pcard wbs-settings-card" id="wbs-update-prefs-card">' +
+          '<div class="wbs-pcard-title">自动更新</div>' +
+          '<div class="wbs-nd-row">' +
+            '<span class="wbs-nd-title">自动检查更新</span>' +
+            '<span class="wbs-nd-hint">启动后及每 6 小时检查新版本，打开面板时也会检查</span>' +
+            '<label class="wbs-switch" title="启动后及每 6 小时检查新版本，打开面板时也会检查"><input type="checkbox" id="wbs-auto-check-update" checked><span class="wbs-switch-slider"></span></label>' +
+          '</div>' +
+          '<div class="wbs-nd-row">' +
+            '<span class="wbs-nd-title">检测到更新自动更新</span>' +
+            '<span class="wbs-nd-hint">发现新版本后自动下载、安装并重启服务</span>' +
+            '<label class="wbs-switch" title="发现新版本后自动下载、安装并重启服务"><input type="checkbox" id="wbs-auto-install-update"><span class="wbs-switch-slider"></span></label>' +
+          '</div>' +
+          '<div class="wbs-pcard-sub" id="wbs-update-prefs-status" role="status" aria-live="polite"></div>' +
+          '<div class="wbs-update-actions"><button class="wbs-update-btn" id="wbs-update-check-now" type="button">检查更新</button></div>' +
+        '</div>' +
         (WBS_PLATFORM === 'win32' && WBS_PROFILE_IS_AI ?
           '<div class="wbs-pcard wbs-settings-card wbs-rendering-card">' +
             '<div class="wbs-settings-row"><label class="wbs-pcard-title" for="wbs-software-rendering">软件渲染（闪屏兼容）</label>' +
@@ -15247,8 +15309,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       wireClientLaunchSettings();
       wireClientTempCleanup();
       acRenderMonitorLogModal();
-      // 自动更新：检查 + 红点 + 更新卡片
-      checkForUpdate();
+      // 自动更新：检查设置 + 按开关检查更新 + 红点 + 更新卡片
+      wireUpdateSettings();
+      loadUpdateSettings(true).then(function () {
+        if (updateSettings.autoCheckEnabled) checkForUpdate();
+        else setUpdatePrefsStatus('自动检查更新已关闭');
+      });
     }
 
     function wireClientTempCleanup() {
@@ -15358,12 +15424,79 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
     // 自动更新 UI：查询 /api/update-check（force=1 每次面板打开都强制刷新，不受 daemon 6 小时缓存限制）
     // → 有新版则 tab 红点 + 更新卡片 → 点击走 下载→安装→自动重启
-    function checkForUpdate() {
-      api('/api/update-check?force=1').then(function (d) {
+    var updateSettings = { autoCheckEnabled: true, autoInstallEnabled: false };
+    var updateSettingsLoaded = false;
+    function syncUpdateSettingsUi() {
+      if (!aboutPane) return;
+      var checkBox = aboutPane.querySelector('#wbs-auto-check-update');
+      var installBox = aboutPane.querySelector('#wbs-auto-install-update');
+      if (checkBox) checkBox.checked = updateSettings.autoCheckEnabled !== false;
+      if (installBox) installBox.checked = updateSettings.autoInstallEnabled === true;
+    }
+    function setUpdatePrefsStatus(text) {
+      var el = aboutPane && aboutPane.querySelector('#wbs-update-prefs-status');
+      if (el) el.textContent = text || '';
+    }
+    function loadUpdateSettings(force) {
+      if (updateSettingsLoaded && !force) return Promise.resolve(updateSettings);
+      return api('/api/update-settings').then(function (d) {
+        if (d && d.ok) {
+          updateSettings.autoCheckEnabled = d.autoCheckEnabled !== false;
+          updateSettings.autoInstallEnabled = d.autoInstallEnabled === true;
+        }
+        updateSettingsLoaded = true;
+        syncUpdateSettingsUi();
+        return updateSettings;
+      }).catch(function () {
+        updateSettingsLoaded = true;
+        return updateSettings;
+      });
+    }
+    function wireUpdateSettings() {
+      var card = aboutPane && aboutPane.querySelector('#wbs-update-prefs-card');
+      if (!card) return;
+      var checkBox = card.querySelector('#wbs-auto-check-update');
+      var installBox = card.querySelector('#wbs-auto-install-update');
+      var checkNow = card.querySelector('#wbs-update-check-now');
+      syncUpdateSettingsUi();
+      function saveUpdatePrefs(patch) {
+        var next = {
+          autoCheckEnabled: patch.autoCheckEnabled !== undefined ? !!patch.autoCheckEnabled : updateSettings.autoCheckEnabled !== false,
+          autoInstallEnabled: patch.autoInstallEnabled !== undefined ? !!patch.autoInstallEnabled : updateSettings.autoInstallEnabled === true,
+        };
+        return api('/api/update-settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(next) }).then(function (d) {
+          if (!d || !d.ok) throw new Error((d && d.error) || 'daemon 未确认');
+          updateSettings.autoCheckEnabled = d.autoCheckEnabled !== false;
+          updateSettings.autoInstallEnabled = d.autoInstallEnabled === true;
+          updateSettingsLoaded = true;
+          syncUpdateSettingsUi();
+          if (updateSettings.autoInstallEnabled && updateSettings.autoCheckEnabled) checkForUpdate();
+        }).catch(function (e) {
+          syncUpdateSettingsUi();
+          toast('设置失败: ' + (e.message || e), true, root);
+        });
+      }
+      if (checkBox) checkBox.addEventListener('change', function () {
+        var enabled = !!this.checked;
+        updateSettings.autoCheckEnabled = enabled;
+        setUpdatePrefsStatus(enabled ? '自动检查更新已开启' : '自动检查更新已关闭');
+        saveUpdatePrefs({ autoCheckEnabled: enabled });
+      });
+      if (installBox) installBox.addEventListener('change', function () {
+        var enabled = !!this.checked;
+        updateSettings.autoInstallEnabled = enabled;
+        saveUpdatePrefs({ autoInstallEnabled: enabled });
+      });
+      if (checkNow) checkNow.addEventListener('click', function () { checkForUpdate(true); });
+    }
+    function checkForUpdate(manual) {
+      if (manual) setUpdatePrefsStatus('正在检查更新…');
+      return api('/api/update-check?force=1').then(function (d) {
         var tab = root.querySelector('.wbs-tab[data-tab="about"]');
         var card = aboutPane.querySelector('#wbs-update-card');
         if (tab) tab.classList.remove('wbs-tab-dot');
         if (card) card.style.display = 'none';
+        if (manual) setUpdatePrefsStatus(d && d.hasUpdate ? '发现新版本 v' + (d.latest || '') : '已是最新版本');
         if (!d || !d.hasUpdate) return; // 无更新或检查失败：清除旧提示后不打扰
         if (tab) tab.classList.add('wbs-tab-dot');
         if (!card) return;
@@ -15383,7 +15516,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (btn) {
           btn.onclick = function () { startUpdate(); };
         }
-      }).catch(function () {});
+        if (updateSettings.autoInstallEnabled) {
+          setUpdatePrefsStatus('正在自动更新…');
+          startUpdate();
+        }
+      }).catch(function () {
+        if (manual) setUpdatePrefsStatus('检查更新失败');
+      });
     }
 
     function updateLogTimestamp() {
@@ -16385,7 +16524,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (newlyOpened && !(options && options.automation)) api('/api/automations/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'panelOpened' }) }).catch(function () {});
         if (newlyOpened) state.dailyProgressForceNext = true;
         var panelRefresh = refresh();
-        if (newlyOpened && CAPS.accounts) {
+        if (newlyOpened && CAPS.accounts && !(typeof extraRequestOff === 'function' && extraRequestOff('refreshTokens'))) {
           // Refresh every backup account after the initial snapshot. The daemon
           // applies its daily keepalive/near-expiry policy and coalesces repeats;
           // a second snapshot updates displayed expiry times after rotated tokens.
@@ -16398,7 +16537,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             refresh();
           }).catch(function () {});
         }
-        checkForUpdate(); // 打开面板即检测更新（每次打开都强制查一次新版本）
+        if (typeof updateSettingsLoaded === 'undefined') {
+          checkForUpdate();
+        } else if (updateSettingsLoaded) {
+          if (updateSettings.autoCheckEnabled) checkForUpdate();
+        } else {
+          loadUpdateSettings().then(function () { if (state.open && updateSettings.autoCheckEnabled) checkForUpdate(); });
+        }
         try { acCheckPromptOnOpen(); } catch (e) {} // 每次打开面板：指令块丢失则请求 daemon 补写（无 toast）
         try { syncSessionModule(); } catch (e) {} // 每次打开面板刷新会话模块（开关+快捷短语，含外部修改）
         if (newlyOpened && CAPS.sessions) setBuildTimeout(function () { if (state.open) openInitialAutoCopyAllModal(); }, 0);
@@ -19788,6 +19933,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         });
       }
       wireRateLimitAutoDismissToggle(pane2);
+      EXTRA_REQUEST_OPTIONS.forEach(function (opt) {
+        var box = pane2.querySelector('#' + opt.id);
+        if (box) box.addEventListener('change', function () { setSessionSwitchWire(opt.key, this); });
+      });
       var swP = pane2.querySelector('#wbs-sess-phrase');
       if (swP) swP.addEventListener('change', function () { setSessionSwitchWire('phraseEnabled', this); });
       var batchBtn = pane2.querySelector('#wbs-qp-batch');
@@ -20881,6 +21030,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     function refreshDailyProgressAccount(uid) {
+      if (typeof extraRequestOff === 'function' && extraRequestOff('growth')) return Promise.resolve();
       uid = String(uid || '');
       if (!uid || dailyProgressRefreshPromises[uid]) return dailyProgressRefreshPromises[uid];
       state.dailyProgressRefreshing[uid] = true;
@@ -20955,7 +21105,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     function fetchDailyProgressForAccounts(force) {
-      if (!alive || !state.open || !CAPS.accounts || !CAPS.growthDaily || WBS_PROFILE_IS_AI || !state.accounts.length) return;
+      if (!alive || !state.open || !CAPS.accounts || !CAPS.growthDaily || WBS_PROFILE_IS_AI || !state.accounts.length || (typeof extraRequestOff === 'function' && extraRequestOff('growth'))) return;
       var runId = ++state.dailyProgressRunId;
       var uids = state.accounts.map(function (account) { return account.uid; });
       return api('/api/growth/daily-progress', {
@@ -21802,7 +21952,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           // idempotent official endpoint for the current account only, then
           // patch that card in place. An enabled check-in task owns the ordered
           // queue; do not let this current-account request jump ahead of it.
-          if (CAPS.checkin !== false && !data.checkinAutomationEnabled && data.current && data.current.uid) {
+          if (CAPS.checkin !== false && !data.checkinAutomationEnabled && data.current && data.current.uid && !(typeof extraRequestOff === 'function' && extraRequestOff('checkinSync'))) {
             api('/api/accounts/checkin-sync', {
               method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
             }).then(function (sync) {
@@ -21994,9 +22144,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     function checkCreditRotationAfterSession() {
-      if (!CAPS.accounts || !rotationReminderEnabled() || state.open || state.rotationNotice) return;
+      if (!CAPS.accounts || !rotationReminderEnabled() || state.open || state.rotationNotice || (typeof extraRequestOff === 'function' && extraRequestOff('creditRotation'))) return;
       function run() {
-        if (!rotationReminderEnabled() || !state.current || !state.current.uid || state.rotationNotice) return;
+        if (!rotationReminderEnabled() || (typeof extraRequestOff === 'function' && extraRequestOff('creditRotation')) || !state.current || !state.current.uid || state.rotationNotice) return;
         var current = state.accounts.filter(function (account) { return String(account.uid) === String(state.current.uid); })[0] || { uid: state.current.uid, creditSegments: [] };
         api('/api/credit-rotation', {
           method: 'POST',
@@ -22080,6 +22230,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
     var freeQuotaRefreshId = 0;
     function fetchAllAccountsFreeQuota() {
+      if (typeof extraRequestOff === 'function' && extraRequestOff('modelQuota')) return;
       var serial = freeQuotaRefreshId = (freeQuotaRefreshId || 0) + 1;
       return api('/api/model-quota/all').then(function (data) {
         if (!alive || serial !== freeQuotaRefreshId || !data || !Array.isArray(data.accounts)) return;
@@ -22127,7 +22278,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var activityBatchPending = false;
     var activityRetryTimer = null;
     function fetchActivityForAccounts() {
-      if (!alive || WBS_PROFILE_IS_AI || !state.open || !CAPS.accounts) return;
+      if (!alive || WBS_PROFILE_IS_AI || !state.open || !CAPS.accounts || (typeof extraRequestOff === 'function' && extraRequestOff('growth'))) return;
       clearTimeout(activityRetryTimer);
       var runId = ++state.activityRunId;
       // 快速重开时先让上一批在途请求结束，跨批次也最多两个并发。
@@ -22231,6 +22382,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     function refreshCreditForAccount(uid) {
+      if (typeof extraRequestOff === 'function' && extraRequestOff('credits')) { toast('账号积分查询已关闭', true, root); return Promise.resolve(); }
       uid = String(uid || '').trim();
       var account = state.accounts.find(function (item) { return item.uid === uid; });
       if (!uid || !alive || !account) return Promise.resolve();
@@ -22273,6 +22425,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
     // 积分查询按 200ms 节奏发起，允许请求重叠，避免前一个账号的慢接口阻塞后续账号。
     function fetchCreditsForAccounts() {
+      if (typeof extraRequestOff === 'function' && extraRequestOff('credits')) return;
       if (!state.open || !state.accounts || !state.accounts.length) return;
       var runId = ++state.creditRunId;
       var accounts = state.accounts.slice();
@@ -22465,6 +22618,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // setBuildTimeout(scanSessionHealth, 250);
     // 初始同步防休眠状态（悬浮角标）
     syncSleepState();
+    try { loadUpdateSettings(); } catch (e) {}
     // Account switching reloads the renderer before the copy worker starts.
     // Start independently of the account pane so the floating notice is
     // visible even when the user never opens WorkDaddy's panel after switching.

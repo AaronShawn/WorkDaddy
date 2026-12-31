@@ -661,6 +661,89 @@ function createUsageIndex(options = {}) {
     return result;
   }
 
+  function loadSessionTitlesForIds(ids) {
+    const map = new Map();
+    if (!ids.length || !dbPath || !fs.existsSync(dbPath)) return map;
+    let db;
+    try {
+      db = new DatabaseSync(dbPath, { readOnly: true });
+      db.exec('PRAGMA busy_timeout = 1500;');
+      const unique = Array.from(new Set(ids.filter(Boolean))).slice(0, 300);
+      const placeholders = unique.map(() => '?').join(',');
+      if (!placeholders) return map;
+      for (const r of db.prepare(`SELECT id, title, custom_title FROM sessions WHERE id IN (${placeholders})`).all(...unique)) {
+        const id = String(r.id || '').trim();
+        if (id) map.set(id, String(r.custom_title || r.title || '').trim());
+      }
+    } catch (_) {
+      // Optional enrichment only.
+    } finally {
+      try { db && db.close(); } catch (_) {}
+    }
+    return map;
+  }
+
+  function getRecentRequests({ limit = 150, account = '', model = '', includeSubagents = true, sessionId = '' } = {}) {
+    const safeLimit = Math.max(10, Math.min(500, Math.round(Number(limit) || 150)));
+    const db = openReadDb();
+    if (!db) return { requests: [], totalMatched: 0, index: getStatus() };
+    try {
+      const clauses = [];
+      const params = [];
+      if (account === '__unowned__') clauses.push("account = ''");
+      else if (account) { clauses.push('account = ?'); params.push(String(account)); }
+      if (model) { clauses.push('model = ?'); params.push(String(model)); }
+      if (!includeSubagents) clauses.push('is_subagent = 0');
+      if (sessionId) { clauses.push('(session_id = ? OR parent_session_id = ?)'); params.push(String(sessionId), String(sessionId)); }
+      const where = clauses.length ? 'WHERE ' + clauses.join(' AND ') : '';
+      const countRow = db.prepare(`SELECT COUNT(*) AS n FROM usage_keys ${where}`).get(...params);
+      const rows = db.prepare(`
+        SELECT call_key, session_id, parent_session_id, is_subagent, account, model, day, timestamp,
+               input, output, cache_read, cache_write, request_id
+        FROM usage_keys ${where}
+        ORDER BY timestamp DESC
+        LIMIT ?
+      `).all(...params, safeLimit);
+      const titleIds = [];
+      for (const r of rows) {
+        if (r.parent_session_id) titleIds.push(r.parent_session_id);
+        else if (r.session_id) titleIds.push(r.session_id);
+      }
+      const titles = loadSessionTitlesForIds(titleIds);
+      const requests = rows.map((r) => {
+        const inp = Number(r.input) || 0;
+        const out = Number(r.output) || 0;
+        const cr = Number(r.cache_read) || 0;
+        const cw = Number(r.cache_write) || 0;
+        const crEff = Math.min(cr, inp);
+        const ownerSession = r.parent_session_id || r.session_id || '';
+        return {
+          callKey: r.call_key,
+          sessionId: r.session_id || '',
+          parentSessionId: r.parent_session_id || '',
+          title: titles.get(ownerSession) || titles.get(r.session_id) || '',
+          isSubagent: !!r.is_subagent,
+          account: r.account || '__unowned__',
+          model: r.model || '未知模型',
+          day: r.day || '',
+          timestamp: Number(r.timestamp) || 0,
+          input: inp,
+          uncachedInput: Math.max(0, inp - crEff),
+          cacheRead: cr,
+          cacheWrite: cw,
+          output: out,
+          total: tokenTotal(inp, out, cw),
+          hitRate: hitRate(cr, inp),
+          requestId: r.request_id || '',
+        };
+      });
+      return { requests, totalMatched: Number(countRow && countRow.n) || requests.length, index: getStatus() };
+    } catch (_) {
+      closeReadDb();
+      return { requests: [], totalMatched: 0, index: getStatus() };
+    }
+  }
+
   function shutdown() {
     stopped = true;
     if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
@@ -681,6 +764,7 @@ function createUsageIndex(options = {}) {
     getActivity,
     getBreakdown,
     getDayBreakdown,
+    getRecentRequests,
     getContext,
     shutdown,
   };

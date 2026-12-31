@@ -11006,15 +11006,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         } catch (_) {}
       }
       var usagePrefs = loadUsagePrefs();
-      var startTab = (initialTab === 'token' || initialTab === 'credit') ? initialTab : (usagePrefs.defaultTab === 'token' ? 'token' : 'credit');
+      var startTab = (initialTab === 'token' || initialTab === 'credit' || initialTab === 'live') ? initialTab : (['token', 'live'].indexOf(usagePrefs.defaultTab) >= 0 ? usagePrefs.defaultTab : 'credit');
       var mask = document.createElement('div');
       mask.id = 'wbs-token-stats-modal';
       mask.className = 'wbs-modal-mask wbs-usage-modal-mask';
       mask.innerHTML = '<div class="wbs-modal wbs-token-stats-modal" role="dialog" aria-modal="true" aria-labelledby="wbs-token-stats-title">' +
         '<div class="wbs-usage-header"><div class="wbs-token-stats-head"><div class="wbs-modal-title" id="wbs-token-stats-title">用量统计</div>' +
         '<button class="wbs-icon-btn wbs-usage-refresh" type="button" data-usage-refresh title="刷新统计" aria-label="刷新统计">' + USAGE_REFRESH_ICON + '</button></div>' +
-        '<div class="wbs-usage-tabs"><button type="button"' + (startTab === 'credit' ? ' class="active"' : '') + ' data-usage-tab="credit">积分</button><button type="button"' + (startTab === 'token' ? ' class="active"' : '') + ' data-usage-tab="token">Token</button>' +
+        '<div class="wbs-usage-tabs"><button type="button"' + (startTab === 'credit' ? ' class="active"' : '') + ' data-usage-tab="credit">积分</button><button type="button"' + (startTab === 'token' ? ' class="active"' : '') + ' data-usage-tab="token">Token</button><button type="button"' + (startTab === 'live' ? ' class="active"' : '') + ' data-usage-tab="live">实时请求</button>' +
         '<button type="button" class="wbs-usage-set-default" data-usage-set-default title="下次打开用量统计时默认停留在此页签">' + (usagePrefs.defaultTab === startTab ? '已设为默认' : '设为默认') + '</button></div></div><div class="wbs-usage-scroll wbs-usage-dashboard">' +
+        '<div data-usage-pane="live"' + (startTab === 'live' ? '' : ' hidden') + '><div class="wbs-live-pane" id="wbs-live-pane"></div></div>' +
         '<div data-usage-pane="token"' + (startTab === 'token' ? '' : ' hidden') + '>' +
         '<div class="wbs-ctx-overview" id="wbs-ctx-overview"></div>' +
         '<div class="wbs-ctx-legacy-title">近期明细（1–90 天，原统计口径）</div>' +
@@ -11050,7 +11051,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       mask.querySelector('[data-token-close]').addEventListener('click', closeStats);
       // 刷新重跑当前页签的查询：Token 重新统计本机记录，积分重新查询官方用量。
       refreshButton.addEventListener('click', function () {
-        if (mask.querySelector('[data-usage-tab].active').getAttribute('data-usage-tab') === 'credit') loadCredits();
+        var curTab = mask.querySelector('[data-usage-tab].active').getAttribute('data-usage-tab');
+        if (curTab === 'credit') loadCredits();
+        else if (curTab === 'live') loadLivePane();
         else { api('/api/usage/reindex', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(function () {}); loadCtxOverview(true); load(true); }
       });
       mask.addEventListener('click', function (event) { event.stopPropagation(); if (event.target === mask) closeStats(); });
@@ -11233,11 +11236,97 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           updateDefaultTabBtn();
           if (tab === 'credit' && (changed || !creditLoaded)) loadCredits();
           if (tab === 'token') { loadCtxOverview(false); if (!hasStats && !tokenBusy) load(); }
+          if (tab === 'live') loadLivePane();
         });
       });
+      var livePaneEl = mask.querySelector('#wbs-live-pane');
+      var liveState = { limit: 150, search: '', includeSubagents: true, loaded: false, requests: [], totalMatched: 0, runway: null };
+      function fmtReqTime(ts) {
+        if (!ts) return '—';
+        var d = new Date(Number(ts));
+        if (isNaN(d.getTime())) return '—';
+        return String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + ' ' +
+          String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0');
+      }
+      function renderLivePane() {
+        if (!livePaneEl) return;
+        var rw = liveState.runway;
+        var runwayHtml = '';
+        if (rw) {
+          var creditChip = rw.credit
+            ? '<div class="wbs-runway-card is-' + escAttr(rw.credit.status || 'ok') + '"><span>账号积分续航（估算）</span><strong>' + esc(rw.credit.label || '—') + '</strong>' + (rw.credit.burnPerDay > 0 ? '<small>当前速率 ' + esc(rw.credit.burnPerDay) + ' 积分/天</small>' : '') + '</div>'
+            : '';
+          var modelChips = (rw.models || []).slice(0, 4).map(function (m) {
+            return '<div class="wbs-runway-card is-' + escAttr(m.status || 'ok') + '"><span>' + esc(m.name) + '（剩 ' + m.remainPercent + '%）</span><strong>' + esc(m.label || '—') + '</strong></div>';
+          }).join('');
+          if (creditChip || modelChips) runwayHtml = '<div class="wbs-runway-grid">' + creditChip + modelChips + '</div>';
+        }
+        var q = String(liveState.search || '').trim().toLowerCase();
+        var filtered = (liveState.requests || []).filter(function (r) {
+          if (!q) return true;
+          return String(r.model || '').toLowerCase().indexOf(q) >= 0 || String(r.title || '').toLowerCase().indexOf(q) >= 0 || String(r.sessionId || '').toLowerCase().indexOf(q) >= 0;
+        });
+        var rowsHtml = filtered.length
+          ? filtered.map(function (r) {
+              var badge = r.isSubagent ? '<em class="wbs-live-badge is-sub">子</em>' : '<em class="wbs-live-badge">主</em>';
+              var titleText = r.title || (r.sessionId ? r.sessionId.slice(0, 8) : '未知会话');
+              return '<div class="wbs-live-row" data-session-id="' + escAttr(r.parentSessionId || r.sessionId || '') + '" title="点击复制会话 ID：' + escAttr(r.parentSessionId || r.sessionId || '') + '">' +
+                '<span class="wbs-live-time">' + esc(fmtReqTime(r.timestamp)) + '</span>' +
+                '<span class="wbs-live-title">' + badge + esc(titleText) + '</span>' +
+                '<span class="wbs-live-model" title="' + escAttr(r.model) + '">' + esc(r.model) + '</span>' +
+                '<b>' + esc(formatTokenCount(r.input)) + '</b>' +
+                '<b>' + esc(r.input ? r.hitRate + '%' : '—') + '</b>' +
+                '<b>' + esc(formatTokenCount(r.output)) + '</b>' +
+                '<b>' + esc(formatTokenCount(r.total)) + '</b></div>';
+            }).join('')
+          : '<div class="wbs-token-stats-empty" style="padding:20px;text-align:center">' + (liveState.loaded ? '没有匹配的调用记录' : '正在读取实时请求台账…') + '</div>';
+        livePaneEl.innerHTML = runwayHtml +
+          '<div class="wbs-live-toolbar">' +
+            '<input type="search" class="wbs-live-search" data-live-search value="' + escAttr(liveState.search) + '" placeholder="筛选模型 / 会话标题 / ID">' +
+            '<label class="wbs-ctx-scope"><span>条数</span><select data-live-limit>' + [100, 200, 500].map(function (n) { return '<option value="' + n + '"' + (liveState.limit === n ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></label>' +
+            '<label class="wbs-ctx-check"><input type="checkbox" data-live-sub' + (liveState.includeSubagents ? ' checked' : '') + '><span>含子代理</span></label>' +
+            '<span class="wbs-ctx-idx-status">共匹配 ' + fmtExact(liveState.totalMatched || 0) + ' 条 · 显示 ' + filtered.length + ' 条</span>' +
+          '</div>' +
+          '<div class="wbs-live-table"><div class="wbs-live-row is-head"><span>时间</span><span>会话</span><span>模型</span><b>输入</b><b>命中</b><b>输出</b><b>总计</b></div>' + rowsHtml + '</div>';
+        var sIn = livePaneEl.querySelector('[data-live-search]');
+        if (sIn) sIn.addEventListener('input', function () { liveState.search = sIn.value; renderLivePane(); var next = livePaneEl.querySelector('[data-live-search]'); if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length); } });
+        var lSel = livePaneEl.querySelector('[data-live-limit]');
+        if (lSel) lSel.addEventListener('change', function () { liveState.limit = Number(lSel.value) || 150; loadLivePane(); });
+        var sCb = livePaneEl.querySelector('[data-live-sub]');
+        if (sCb) sCb.addEventListener('change', function () { liveState.includeSubagents = sCb.checked; loadLivePane(); });
+        livePaneEl.querySelectorAll('.wbs-live-row[data-session-id]').forEach(function (row) {
+          row.addEventListener('click', function () {
+            var sid = row.getAttribute('data-session-id');
+            if (!sid) return;
+            try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(sid); } catch (_) {}
+            row.classList.add('is-copied');
+            setTimeout(function () { row.classList.remove('is-copied'); }, 700);
+          });
+        });
+      }
+      function loadLivePane() {
+        if (!livePaneEl || !mask.isConnected) return;
+        renderLivePane();
+        var qs = '?limit=' + encodeURIComponent(String(liveState.limit)) + '&includeSubagents=' + (liveState.includeSubagents ? '1' : '0');
+        Promise.all([
+          api('/api/usage/requests' + qs),
+          api('/api/usage/runway').catch(function () { return null; }),
+        ]).then(function (arr) {
+          if (!mask.isConnected) return;
+          liveState.requests = (arr[0] && arr[0].requests) || [];
+          liveState.totalMatched = Number(arr[0] && arr[0].totalMatched) || liveState.requests.length;
+          liveState.runway = (arr[1] && arr[1].ok) ? arr[1] : null;
+          liveState.loaded = true;
+          renderLivePane();
+        }).catch(function () {
+          if (!mask.isConnected) return;
+          liveState.loaded = true;
+          renderLivePane();
+        });
+      }
       var ctxOverviewEl = mask.querySelector('#wbs-ctx-overview');
       var ctxReadSerial = 0;
-      var ctxState = { account: usagePrefs.account || '', includeSubagents: usagePrefs.includeSubagents !== false, view: usagePrefs.heatView || 'day', palette: usagePrefs.heatPalette || 'theme', selectedDay: '', dayDetail: null, dayDetailLoading: false, prefsOpen: false, loaded: false, summary: null, activity: null, breakdown: null };
+      var ctxState = { account: usagePrefs.account || '', includeSubagents: usagePrefs.includeSubagents !== false, view: usagePrefs.heatView || 'day', chartStyle: 'bar', palette: usagePrefs.heatPalette || 'theme', selectedDay: '', dayDetail: null, dayDetailLoading: false, prefsOpen: false, loaded: false, summary: null, activity: null, breakdown: null };
       function fmtExact(n) { return Math.round(Number(n) || 0).toLocaleString('en-US'); }
       function fmtFirstDay(d) {
         if (!d || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return '暂无记录';
@@ -11294,12 +11383,37 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           }
           if (!groups.length) return '<div class="wbs-ctx-heat-empty">暂无活动记录</div>';
           var maxG = groups.reduce(function (m, g) { return Math.max(m, g.total); }, 1);
+          var wowHtml = '';
+          if (groups.length >= 2) {
+            var lastG = groups[groups.length - 1];
+            var prevG = groups[groups.length - 2];
+            var deltaPct = prevG.total > 0 ? Math.round(((lastG.total - prevG.total) / prevG.total) * 1000) / 10 : null;
+            var deltaStr = deltaPct == null ? '—' : ((deltaPct >= 0 ? '+' : '') + deltaPct + '%');
+            wowHtml = '<span class="wbs-ctx-wow">最近一期较上期 <b>' + esc(deltaStr) + '</b>（' + esc(formatTokenCount(prevG.total)) + ' → ' + esc(formatTokenCount(lastG.total)) + '）</span>';
+          }
+          var styleToggle = '<div class="wbs-ctx-chart-style"><button type="button" data-ctx-chart="bar" class="' + (ctxState.chartStyle !== 'pulse' ? 'active' : '') + '">柱状</button><button type="button" data-ctx-chart="pulse" class="' + (ctxState.chartStyle === 'pulse' ? 'active' : '') + '">脉搏</button></div>';
+          if (ctxState.chartStyle === 'pulse' && groups.length >= 2) {
+            var W = 680, H = 104, padX = 12, padY = 12;
+            var pts = groups.map(function (g, idx) {
+              var x = padX + (groups.length === 1 ? (W - padX * 2) / 2 : (idx / (groups.length - 1)) * (W - padX * 2));
+              var y = H - padY - ((g.total / maxG) * (H - padY * 2));
+              return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, g: g };
+            });
+            var lineD = pts.map(function (p, i) { return (i === 0 ? 'M' : 'L') + p.x + ',' + p.y; }).join(' ');
+            var areaD = lineD + ' L' + pts[pts.length - 1].x + ',' + (H - padY) + ' L' + pts[0].x + ',' + (H - padY) + ' Z';
+            var dots = pts.map(function (p) {
+              return '<circle cx="' + p.x + '" cy="' + p.y + '" r="3"><title>' + esc((p.g.full || p.g.label) + '：' + formatTokenCount(p.g.total) + ' · ' + p.g.calls + '次') + '</title></circle>';
+            }).join('');
+            return '<div class="wbs-ctx-pulse-wrap"><svg class="wbs-ctx-pulse-svg" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none"><path class="wbs-ctx-pulse-area" d="' + areaD + '"></path><path class="wbs-ctx-pulse-line" d="' + lineD + '"></path>' + dots + '</svg><div class="wbs-ctx-pulse-axis"><span>' + esc(groups[0].label) + '</span><span>' + esc(groups[Math.floor(groups.length / 2)].label) + '</span><span>' + esc(groups[groups.length - 1].label) + '</span></div></div>' +
+              '<div class="wbs-ctx-heat-foot">' + wowHtml + styleToggle + '</div>';
+          }
           var bars = groups.map(function (g) {
             var pct = Math.max(3, Math.round((g.total / maxG) * 100));
             var tip = (g.full || g.label) + '：' + formatTokenCount(g.total) + (g.dayTotal != null ? '（当日 ' + formatTokenCount(g.dayTotal) + '）' : '') + ' · ' + g.calls + ' 次调用';
             return '<div class="wbs-ctx-bar-col" title="' + escAttr(tip) + '"><div class="wbs-ctx-bar-fill" style="height:' + pct + '%"></div><span>' + esc(g.label) + '</span></div>';
           }).join('');
-          return '<div class="wbs-ctx-bars' + (groups.length > 24 ? ' is-dense' : '') + '">' + bars + '</div>';
+          return '<div class="wbs-ctx-bars' + (groups.length > 24 ? ' is-dense' : '') + '">' + bars + '</div>' +
+            '<div class="wbs-ctx-heat-foot">' + wowHtml + styleToggle + '</div>';
         }
         // day / year calendar grid
         var startDate;
@@ -11506,6 +11620,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (subCb) subCb.addEventListener('change', function () { ctxState.includeSubagents = subCb.checked; saveUsagePrefs({ includeSubagents: subCb.checked }); loadCtxOverview(false); });
         ctxOverviewEl.querySelectorAll('[data-ctx-view]').forEach(function (btn) {
           btn.addEventListener('click', function () { ctxState.view = btn.getAttribute('data-ctx-view'); saveUsagePrefs({ heatView: ctxState.view }); renderCtxOverview(); });
+        });
+        ctxOverviewEl.querySelectorAll('[data-ctx-chart]').forEach(function (btn) {
+          btn.addEventListener('click', function () { ctxState.chartStyle = btn.getAttribute('data-ctx-chart'); renderCtxOverview(); });
         });
         ctxOverviewEl.querySelectorAll('[data-ctx-palette]').forEach(function (btn) {
           btn.addEventListener('click', function () { ctxState.palette = btn.getAttribute('data-ctx-palette'); saveUsagePrefs({ heatPalette: ctxState.palette }); renderCtxOverview(); });
@@ -11715,7 +11832,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           appendUsageTurns(body, usageDays('token'));
         }).catch(function (error) { if (!mask.isConnected || serial !== tokenReadSerial) return; if (hasStats) toast('读取失败：' + (error.message || error), true, root); else body.innerHTML = '<div class="wbs-token-stats-empty">读取失败：' + esc(error.message || error) + '</div>'; }).finally(function () { if (!mask.isConnected || serial !== tokenReadSerial) return; tokenBusy = false; if (firstLoadTimer) { clearTimeout(firstLoadTimer); firstLoadTimer = null; } mask.querySelectorAll('[data-token-days]').forEach(function (button) { button.disabled = false; }); refreshButton.disabled = false; overlay.hidden = true; });
       }
-      if (mask.querySelector('[data-usage-tab].active').getAttribute('data-usage-tab') === 'credit') loadCredits(); else { loadCtxOverview(false); load(); }
+      var initActiveTab = mask.querySelector('[data-usage-tab].active').getAttribute('data-usage-tab');
+      if (initActiveTab === 'credit') loadCredits();
+      else if (initActiveTab === 'live') loadLivePane();
+      else { loadCtxOverview(false); load(); }
     }
 
     // ===== Tab 切换 =====
@@ -24578,6 +24698,17 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-ctx-cost-banner{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 11px;border:1px solid color-mix(in srgb,var(--wbs-ctx-accent) 28%,var(--wb-border-subtle,#e5e7eb));border-radius:9px;background:color-mix(in srgb,var(--wbs-ctx-accent) 6%,var(--wb-bg-popover,#fff));font-size:11px;color:var(--wb-color-text-secondary,#667085);font-variant-numeric:tabular-nums}.wbs-ctx-cost-banner b{color:var(--wb-color-text-primary,#1f1f1f)}',
     '.wbs-ctx-mcost{font-size:9.5px;color:var(--wb-icon-secondary,#667085);font-weight:400}',
     '.wbs-ctx-plan{display:inline-flex;align-items:center;gap:5px}.wbs-ctx-plan input{width:72px;height:24px;padding:0 6px;border:1px solid var(--wb-border-default,#d0d5dd);border-radius:6px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;font-size:10.5px}',
+    '.wbs-ctx-wow{font-size:10.5px;color:var(--wb-color-text-secondary,#667085)}.wbs-ctx-wow b{color:var(--wbs-ctx-accent)}',
+    '.wbs-ctx-chart-style{display:inline-flex;gap:3px}.wbs-ctx-chart-style button{height:22px;padding:0 8px;border:1px solid var(--wb-border-default,#d0d5dd);border-radius:6px;background:transparent;color:var(--wb-color-text-secondary,#667085);font:inherit;font-size:10px;cursor:pointer}.wbs-ctx-chart-style button.active{border-color:var(--wbs-ctx-accent);color:var(--wb-color-text-primary,#1f1f1f);font-weight:600;background:color-mix(in srgb,var(--wbs-ctx-accent) 12%,transparent)}',
+    '.wbs-ctx-pulse-wrap{padding:6px 2px 0}.wbs-ctx-pulse-svg{display:block;width:100%;height:110px;overflow:visible}.wbs-ctx-pulse-area{fill:color-mix(in srgb,var(--wbs-ctx-accent) 18%,transparent)}.wbs-ctx-pulse-line{fill:none;stroke:var(--wbs-ctx-accent);stroke-width:2;stroke-linejoin:round}.wbs-ctx-pulse-svg circle{fill:var(--wb-bg-popover,#fff);stroke:var(--wbs-ctx-accent);stroke-width:1.8}.wbs-ctx-pulse-axis{display:flex;justify-content:space-between;font-size:10px;color:var(--wb-icon-tertiary,#8a8f98);margin-top:2px}',
+    '.wbs-live-pane{display:flex;flex-direction:column;gap:10px;margin:12px 0}',
+    '.wbs-runway-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px}',
+    '.wbs-runway-card{display:flex;flex-direction:column;gap:2px;padding:9px 11px;border:1px solid var(--wb-border-subtle,#e5e7eb);border-radius:9px;background:var(--wb-bg-popover,#fff);font-size:10.5px;color:var(--wb-color-text-secondary,#667085)}.wbs-runway-card strong{font-size:12.5px;color:var(--wb-color-text-primary,#1f1f1f)}.wbs-runway-card small{font-size:10px;opacity:.8}.wbs-runway-card.is-warn{border-color:rgba(217,119,6,.45)}.wbs-runway-card.is-crit,.wbs-runway-card.is-exhausted{border-color:rgba(220,38,38,.5)}',
+    '.wbs-live-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--wb-color-text-secondary,#667085)}.wbs-live-search{flex:1;min-width:150px;height:26px;padding:0 9px;border:1px solid var(--wb-border-default,#d0d5dd);border-radius:7px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;font-size:11px}',
+    '.wbs-live-table{display:flex;flex-direction:column;border:1px solid var(--wb-border-subtle,#e5e7eb);border-radius:9px;overflow:hidden;background:var(--wb-bg-popover,#fff)}',
+    '.wbs-live-row{display:grid;grid-template-columns:108px minmax(0,1.2fr) minmax(0,1fr) 62px 46px 56px 62px;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--wb-border-subtle,#eee);font-size:10.5px;color:var(--wb-color-text-secondary,#667085);cursor:pointer;transition:background .12s}.wbs-live-row:last-child{border-bottom:0}.wbs-live-row:hover:not(.is-head){background:var(--wb-bg-hover,rgba(0,0,0,.04))}.wbs-live-row.is-copied{background:color-mix(in srgb,var(--wbs-ctx-accent,#22a06b) 16%,transparent)}',
+    '.wbs-live-row.is-head{cursor:default;background:var(--wb-bg-tertiary,#f4f5f7);font-weight:600;color:var(--wb-color-text-secondary,#667085)}.wbs-live-row span,.wbs-live-row b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wbs-live-row b{text-align:right;font-variant-numeric:tabular-nums;color:var(--wb-color-text-primary,#1f1f1f)}.wbs-live-row.is-head b{color:inherit}.wbs-live-time{font-variant-numeric:tabular-nums}',
+    '.wbs-live-badge{display:inline-block;margin-right:4px;padding:0 4px;border-radius:4px;font-style:normal;font-size:9.5px;background:var(--wb-bg-tertiary,#e5e7eb);color:var(--wb-color-text-primary,#1f1f1f)}.wbs-live-badge.is-sub{background:color-mix(in srgb,var(--wbs-ctx-accent,#22a06b) 18%,transparent);color:var(--wbs-ctx-accent,#22a06b)}',
     '@media(max-width:760px){.wbs-ctx-heat-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.wbs-quota-cap-label{display:none}}',
     '.wbs-ctx-ring{display:block;transform:rotate(-90deg);flex-shrink:0}.wbs-ctx-ring-bg{fill:none;stroke:var(--wb-border-default,rgba(0,0,0,.14));stroke-width:2.2}.wbs-ctx-ring-fg{fill:none;stroke:var(--wbs-ctx-accent);stroke-width:2.2;stroke-linecap:round;transition:stroke-dashoffset .25s ease,stroke .2s}.wbs-ctx-ring-fg[data-level="warn"]{stroke:var(--wb-status-warning,#d97706)}.wbs-ctx-ring-fg[data-level="crit"]{stroke:var(--wb-status-error,#dc2626)}.wbs-ctx-ring-fg[data-level="none"]{stroke:var(--wb-icon-tertiary,#9aa0a6)}',
     '.wbs-ctx-cap-sep{opacity:.45;font-weight:400}.wbs-ctx-cap-total{color:var(--wb-color-text-primary,#1f1f1f)}.wbs-ctx-cap-dot{width:6px;height:6px;border-radius:50%;background:var(--wb-status-info,#0ea5e9);animation:wbs-ctx-pulse 1.2s ease-in-out infinite}.wbs-ctx-cap-dot[hidden]{display:none}@keyframes wbs-ctx-pulse{0%,100%{opacity:1}50%{opacity:.25}}',

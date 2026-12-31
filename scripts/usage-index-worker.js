@@ -108,6 +108,8 @@ function initSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_daily_day ON daily_usage(day);
     CREATE INDEX IF NOT EXISTS idx_daily_account ON daily_usage(account);
     CREATE INDEX IF NOT EXISTS idx_usage_keys_session ON usage_keys(session_id);
+    CREATE INDEX IF NOT EXISTS idx_usage_keys_ts ON usage_keys(timestamp DESC);
+    CREATE INDEX IF NOT EXISTS idx_usage_keys_parent_session ON usage_keys(parent_session_id);
 
     CREATE TABLE IF NOT EXISTS session_owners (
       session_id TEXT PRIMARY KEY,

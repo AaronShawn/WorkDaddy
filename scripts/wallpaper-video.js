@@ -172,6 +172,9 @@ async function updateVideoInRenderer(options) {
     ready: false,
     play: function () {
       if (document.hidden) return;
+      try {
+        if (document.documentElement && document.documentElement.getAttribute('data-wbs-low-load') === '1') return;
+      } catch (_) {}
       try { var p = video.play(); if (p && p.catch) p.catch(function () {}); } catch (_) {}
       if (video.readyState >= 2) host.classList.add('wbs-video-ready');
     },

@@ -55,7 +55,9 @@ const BASE_THEME_GLASS = Object.freeze({
 });
 
 const DEFAULT_GLASS_STYLE = Object.freeze({
-  enabled: true,
+  // 默认不开启独立毛玻璃：仅旧 nebula 主题迁移时写入 enabled=true，避免从未使用
+  // 毛玻璃的用户升级后突然出现壁纸与玻璃效果（低负载模式下也无法关闭的问题）。
+  enabled: false,
   template: 'auto',
   glassColor: '#0a0a0a',
   glassAlpha: 66,

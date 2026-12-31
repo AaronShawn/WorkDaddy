@@ -4153,8 +4153,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       return id;
     }
     function setBuildInterval(fn, delay) {
+      var lastRunAt = 0;
       var id = setInterval(function () {
-        if (alive) fn();
+        if (!alive) return;
+        // 低负载模式下把高频后台轮询（<5s）统一降频到 5s，减少 DOM 扫描与接口请求。
+        if (delay < 5000 && typeof lowLoadEnabled === 'function' && lowLoadEnabled()) {
+          var now = Date.now();
+          if (now - lastRunAt < 5000) return;
+          lastRunAt = now;
+        }
+        fn();
       }, delay);
       buildIntervals.push(id);
       return id;
@@ -8562,13 +8570,33 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
     var LOW_LOAD_KEY = 'workdaddy.low-load.' + PROFILE_ID;
     function lowLoadEnabled() { try { return localStorage.getItem(LOW_LOAD_KEY) === '1'; } catch (_) { return false; } }
-    function applyLowLoad(enabled) { if (root && root.classList) root.classList.toggle('wbs-low-load', !!enabled); }
+    function applyLowLoad(enabled) {
+      if (root && root.classList) root.classList.toggle('wbs-low-load', !!enabled);
+      try {
+        var docEl = document.documentElement;
+        if (docEl) {
+          if (enabled) docEl.setAttribute('data-wbs-low-load', '1');
+          else docEl.removeAttribute('data-wbs-low-load');
+        }
+      } catch (_) {}
+      try {
+        var video = document.querySelector('#wbs-video-wallpaper video');
+        if (enabled) {
+          if (video) video.pause();
+        } else if (video && window.__wbsVideoRuntime && typeof window.__wbsVideoRuntime.play === 'function') {
+          window.__wbsVideoRuntime.play();
+        }
+      } catch (_) {}
+    }
     function setLowLoadEnabled(enabled) {
       try { localStorage.setItem(LOW_LOAD_KEY, enabled ? '1' : '0'); } catch (_) {}
       applyLowLoad(enabled);
       toast(enabled ? '低负载模式已开启' : '低负载模式已关闭', false, root);
     }
     applyLowLoad(lowLoadEnabled());
+    registerDisposer(function () {
+      try { document.documentElement.removeAttribute('data-wbs-low-load'); } catch (_) {}
+    });
     var SHOW_PERF_MONITOR_KEY = 'workdaddy.show-perf-monitor.' + PROFILE_ID;
     function showPerfMonitorEnabled() { try { return localStorage.getItem(SHOW_PERF_MONITOR_KEY) === '1'; } catch (_) { return false; } }
     function applyShowPerfMonitor(enabled) {
@@ -8583,6 +8611,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       toast(enabled ? '已显示官方性能监控浮窗' : '已隐藏官方性能监控浮窗', false, root);
     }
     applyShowPerfMonitor(showPerfMonitorEnabled());
+    registerDisposer(function () { try { document.documentElement.removeAttribute("data-wbs-show-perf-monitor"); } catch (_) {} });
     var fabAppearance = createFabAppearance({
       fab: fab, root: root, storage: localStorage, key: 'wbs-fab-style-' + PROFILE_ID,
       defaultStyle: CAPS.nativeComposer ? 'black' : CAPS.robotStyle,
@@ -16550,7 +16579,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         ctxCapsule.title = parts.join('\n');
       }
       function refreshCtxOnly(force) {
-        if (!alive || (!force && document.hidden)) return;
+        if (!alive || (!force && (document.hidden || (typeof lowLoadEnabled === 'function' && lowLoadEnabled())))) return;
         var sid = typeof acActiveConversationId === 'function' ? acActiveConversationId() : '';
         ctxLastSid = sid;
         if (!sid) {
@@ -16573,7 +16602,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         }).catch(function () {});
       }
       function refreshSumOnly(force) {
-        if (!alive || (!force && document.hidden)) return;
+        if (!alive || (!force && (document.hidden || (typeof lowLoadEnabled === 'function' && lowLoadEnabled())))) return;
         api('/api/usage/summary?includeSubagents=1').then(function (d) {
           if (!alive || !d || !d.ok) return;
           ctxLastSumData = d;
@@ -16595,7 +16624,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         onTokenStats();
       });
       var ctxTimer = setInterval(function () {
-        if (!alive || document.hidden) return;
+        if (!alive || document.hidden || (typeof lowLoadEnabled === 'function' && lowLoadEnabled())) return;
         var sid = typeof acActiveConversationId === 'function' ? acActiveConversationId() : '';
         if (sid !== ctxLastSid) refreshCtxOnly(false);
       }, 1500);
@@ -17722,7 +17751,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
     bindSessionDirtyMonitor();
     pollSessionDirtySidebar();
-    var sessionDirtySidebarTimer = setInterval(pollSessionDirtySidebar, 5000);
+    var sessionDirtySidebarTimer = setInterval(function () {
+      if (typeof lowLoadEnabled === 'function' && lowLoadEnabled()) return;
+      pollSessionDirtySidebar();
+    }, 5000);
     registerDisposer(function () {
       sessionDirtyDisposed = true;
       clearInterval(sessionDirtySidebarTimer);
@@ -23603,6 +23635,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-sess-auto-all.active .wbs-sess-auto-switch{background:var(--wb-button-primary-bg,#1f1f1f)}',
     '.wbs-sess-auto-all.active .wbs-sess-auto-switch span{transform:translateX(10px);background:var(--wb-button-primary-fg,#fff)}',
     '.wbs-low-load .wbs-panel,.wbs-low-load .wbs-modal,.wbs-low-load .wbs-login-modal,.wbs-low-load .wbs-password-modal{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}.wbs-low-load *{animation:none!important;transition:none!important;scroll-behavior:auto!important}.wbs-low-load .wbs-bg-video,.wbs-low-load .wbs-video-wallpaper{display:none!important}',
+    // 低负载模式覆盖整页壁纸与玻璃：主题补丁多为高特异性 !important 规则，
+    // 用 :not(#…) 提升选择器优先级，确保毛玻璃与动画真正关闭。
+    'html[data-wbs-low-load="1"] body *:not(#__wbs_low_load_never__),html[data-wbs-low-load="1"] body *:not(#__wbs_low_load_never__)::before,html[data-wbs-low-load="1"] body *:not(#__wbs_low_load_never__)::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;animation:none!important;transition:none!important;scroll-behavior:auto!important}',
+    'html[data-wbs-low-load="1"] #root{background:var(--wb-bg-primary,#1f1f1f) !important}',
+    'html[data-wbs-low-load="1"] #wbs-video-wallpaper,html[data-wbs-low-load="1"] .wbs-bg-video,html[data-wbs-low-load="1"] .wbs-video-wallpaper{display:none!important}',
     'html:not([data-wbs-show-perf-monitor="1"]) .workbuddy-performance-monitor,html:not([data-wbs-show-perf-monitor="1"]) [data-testid="performance-monitor"]{display:none!important}',
     '.wbs-sess-official-scope{display:inline-flex;align-items:center;gap:4px;height:30px}.wbs-sess-toolbar-row-actions .wbs-sess-official-scope{flex:0 0 auto;max-width:100%}.wbs-sess-official-scope[hidden]{display:none!important}.wbs-sess-official-scope .wbs-sess-scope-select{height:30px;padding:0 8px;font-size:11px;border-radius:8px}.wbs-sess-official-group{border:1px solid var(--wb-border-subtle,#e5e5e5);border-radius:10px;padding:9px 10px;margin-bottom:8px;background:var(--wb-bg-secondary,#fff)}.wbs-sess-official-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.wbs-sess-official-name{font-size:12px;font-weight:700;color:var(--wb-color-text-primary,#1f1f1f);overflow-wrap:anywhere}.wbs-sess-official-meta{margin-top:4px;font-size:11px;line-height:1.5;color:var(--wb-color-text-secondary,#666);overflow-wrap:anywhere}.wbs-sess-official-actions{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:6px}',
     '.wbs-sess-search-row{flex-wrap:nowrap}.wbs-sess-search-input{flex:1 1 150px;min-width:0;height:28px;box-sizing:border-box;padding:0 9px;border:1px solid var(--wb-border-subtle,#e5e5e5);border-radius:7px;background:var(--wb-bg-secondary,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;font-size:11px;outline:none}.wbs-sess-search-input:focus{border-color:var(--wb-accent-blue,#4f86ff)}.wbs-sess-search-result{cursor:default;align-items:flex-start}.wbs-sess-search-snippet{display:block;margin-top:3px;font-size:11px;line-height:1.45;color:var(--wb-color-text-secondary,#666);overflow-wrap:anywhere}.wbs-transfer-attachment-option{margin-bottom:8px}.wbs-account-pool-list{display:flex;flex-direction:column;gap:6px;max-height:270px;overflow:auto;margin:4px 0 10px}.wbs-account-pool-product{font-size:11px;font-weight:600;color:var(--wb-color-text-secondary,#666);margin-top:4px}.wbs-account-pool-empty{padding:14px 0;text-align:center;color:var(--wb-color-text-secondary,#666);font-size:12px}',

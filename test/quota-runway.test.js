@@ -5,7 +5,8 @@ const assert = require('node:assert/strict');
 const { forecastCreditRunway, forecastModelQuotaRunway, summarizeRunway } = require('../scripts/quota-runway.js');
 
 test('quota-runway forecasts credits and free models cleanly', () => {
-  const now = new Date('2026-12-30T12:00:00+08:00').getTime();
+  // 用本地时间构造中午 12 点，保证 localElapsedHoursToday 在任何 TZ（含 CI 的 UTC）下都是 12 小时
+  const now = new Date(2026, 11, 30, 12, 0, 0).getTime();
   const c1 = forecastCreditRunway({ credits: 120, todayCredits: 60, nowMs: now });
   assert.equal(c1.status, 'ok');
   assert.equal(c1.runwayHours, 24);

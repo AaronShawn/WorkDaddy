@@ -2162,7 +2162,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var n;
     if ((n = document.querySelector('.wbs-root'))) n.remove();
     if ((n = document.getElementById('wbs-window-logo'))) n.remove();
-    var st = document.querySelectorAll('.wbs-stash-inline, .wbs-stash-btn, .wbs-explore-inline, .wbs-explore-pop, #wbs-qp-insert-tooltip, .wbs-fork-button');
+    var st = document.querySelectorAll('.wbs-stash-inline, .wbs-stash-btn, .wbs-explore-inline, .wbs-explore-pop, #wbs-qp-insert-tooltip, .wbs-fork-button, .wbs-quick-export-button');
     for (var i = 0; i < st.length; i++) st[i].remove();
     var nav = document.querySelectorAll('.wbs-message-nav-root');
     for (var ni = 0; ni < nav.length; ni++) nav[ni].remove();
@@ -7244,6 +7244,317 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     listen(document, 'focusout', function (event) { if (event.target.closest && event.target.closest('.wbs-fork-button')) hideForkTooltip(); });
     listen(window, 'scroll', hideForkTooltip, true);
     registerDisposer(function () { forkTooltip.remove(); });
+    function syncQuickExportButtons() {
+      var footers = document.querySelectorAll('.cr-document[data-root-id] .conversation-finished-footer');
+      for (var i = 0; i < footers.length; i++) {
+        var footer = footers[i];
+        var feedback = footer.querySelector('[class*="assistantFeedback"]');
+        if (!feedback || feedback.querySelector('.wbs-quick-export-button')) continue;
+        var btn = el('button', 'wbs-quick-export-button');
+        btn.type = 'button';
+        btn.title = 'WorkDaddy 快速导出（HTML / PDF / Word / Markdown / JSON）';
+        btn.setAttribute('aria-label', 'WorkDaddy 快速导出');
+        btn.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 19h14"/></svg>';
+        var existingFork = feedback.querySelector('.wbs-fork-button');
+        if (existingFork && existingFork.nextSibling) {
+          feedback.insertBefore(btn, existingFork.nextSibling);
+        } else if (existingFork) {
+          feedback.appendChild(btn);
+        } else {
+          feedback.insertBefore(btn, feedback.firstChild);
+        }
+      }
+    }
+    listen(document, 'click', function (event) {
+      var btn = event.target && event.target.closest && event.target.closest('.wbs-quick-export-button');
+      if (!btn) return;
+      event.preventDefault();
+      event.stopPropagation();
+      var conv = btn.closest('.cr-document[data-root-id]');
+      var sid = (conv && conv.getAttribute('data-root-id')) || (typeof acActiveConversationId === 'function' ? acActiveConversationId() : '');
+      if (!sid) { toast('未能识别当前会话 ID，请稍后重试', true, root); return; }
+      openQuickExportModal(sid);
+    }, true);
+    function openQuickExportModal(sessionId, sessionTitle, initialTemplate) {
+      var old = document.getElementById('wbs-quick-export-modal');
+      if (old) old.remove();
+      var state = {
+        format: 'html',
+        htmlTemplate: 'matcha-print',
+        printTemplate: 'matcha-print',
+        includeThinking: true,
+        includeTools: true,
+        redact: true,
+        maskPaths: true,
+        brandPromo: true,
+        reveal: true,
+        busy: false,
+        turnsLoading: true,
+        turnsError: '',
+        turns: [],
+        selected: {},
+        search: '',
+        lastClickedPos: -1,
+        resolvedTitle: sessionTitle || '',
+      };
+      try {
+        var saved = JSON.parse(localStorage.getItem('wbs_quick_export_v1') || 'null');
+        if (saved && typeof saved === 'object') {
+          if (['html', 'pdf', 'docx', 'md', 'json'].indexOf(saved.format) >= 0) state.format = saved.format;
+          if (['matcha-print', 'matcha-parchment', 'obsidian-editorial', 'aurora-glass', 'swiss-minimal', 'clean-print', 'academic'].indexOf(saved.htmlTemplate) >= 0) state.htmlTemplate = saved.htmlTemplate;
+          if (['matcha-print', 'clean-print', 'academic'].indexOf(saved.printTemplate) >= 0) state.printTemplate = saved.printTemplate;
+        }
+      } catch (_) {}
+      if (initialTemplate && ['matcha-print', 'matcha-parchment', 'obsidian-editorial', 'aurora-glass', 'swiss-minimal', 'clean-print', 'academic'].indexOf(initialTemplate) >= 0) {
+        state.htmlTemplate = initialTemplate;
+      }
+      var mask = document.createElement('div');
+      mask.id = 'wbs-quick-export-modal';
+      mask.className = 'wbs-modal-mask wbs-usage-modal-mask';
+      function saveExportPrefs() {
+        try { localStorage.setItem('wbs_quick_export_v1', JSON.stringify({ format: state.format, htmlTemplate: state.htmlTemplate, printTemplate: state.printTemplate })); } catch (_) {}
+      }
+      function activeTemplate() {
+        return (state.format === 'pdf' || state.format === 'docx') ? state.printTemplate : state.htmlTemplate;
+      }
+      function selectedIndices() {
+        var out = [];
+        for (var i = 0; i < state.turns.length; i++) {
+          var idx = state.turns[i].index;
+          if (state.selected[idx]) out.push(idx);
+        }
+        return out;
+      }
+      function filteredTurns() {
+        var q = String(state.search || '').trim().toLowerCase();
+        if (!q) return state.turns;
+        return state.turns.filter(function (t) {
+          return String(t.preview || '').toLowerCase().indexOf(q) >= 0
+            || String(t.index).indexOf(q) >= 0
+            || (t.role === 'user' ? '用户' : '助手').indexOf(q) >= 0;
+        });
+      }
+      function updateGoButtonAndCount() {
+        var countEl = mask.querySelector('[data-qexp-sel-count]');
+        var goBtn = mask.querySelector('[data-qexp-go]');
+        var sel = selectedIndices();
+        var total = state.turns.length;
+        if (countEl) {
+          countEl.textContent = state.turnsLoading ? '加载中…' : (total ? ('已选 ' + sel.length + ' / ' + total + ' 条') : '无可选对话');
+        }
+        if (goBtn && !state.busy) {
+          var nonePicked = !state.turnsLoading && !state.turnsError && total > 0 && sel.length === 0;
+          goBtn.disabled = nonePicked;
+          goBtn.textContent = nonePicked
+            ? '请至少选择 1 条对话'
+            : (total && sel.length < total ? ('导出所选 ' + sel.length + ' 条…') : '选择保存位置并导出…');
+        }
+      }
+      function renderTurnList() {
+        var box = mask.querySelector('[data-qexp-turn-list]');
+        if (!box) return;
+        if (state.turnsLoading) {
+          box.innerHTML = '<div class="wbs-qexp-turn-empty">正在读取会话对话列表…</div>';
+          updateGoButtonAndCount();
+          return;
+        }
+        if (state.turnsError) {
+          box.innerHTML = '<div class="wbs-qexp-turn-empty">' + esc(state.turnsError) + '（直接点击导出将包含全部对话）</div>';
+          updateGoButtonAndCount();
+          return;
+        }
+        var rows = filteredTurns();
+        if (!rows.length) {
+          box.innerHTML = '<div class="wbs-qexp-turn-empty">' + (state.turns.length ? '没有匹配的对话，换个关键词试试' : '未读取到可导出的对话轮次') + '</div>';
+          updateGoButtonAndCount();
+          return;
+        }
+        box.innerHTML = rows.map(function (t, pos) {
+          var checked = !!state.selected[t.index];
+          var roleTxt = t.role === 'user' ? '用户' : '助手';
+          var meta = [];
+          if (t.toolCount > 0) meta.push('工具 ' + t.toolCount);
+          if (t.hasThinking) meta.push('思考');
+          if (t.chars > 0) meta.push(t.chars + ' 字');
+          return '<label class="wbs-qexp-turn-row' + (checked ? ' is-checked' : '') + '" data-qexp-row-pos="' + pos + '" data-qexp-turn-idx="' + t.index + '">' +
+            '<input type="checkbox" data-qexp-turn-cb="' + t.index + '"' + (checked ? ' checked' : '') + '>' +
+            '<span class="wbs-qexp-turn-num">#' + String(t.index).padStart(2, '0') + '</span>' +
+            '<span class="wbs-qexp-turn-role is-' + t.role + '">' + roleTxt + '</span>' +
+            '<span class="wbs-qexp-turn-preview">' + esc(t.preview || '（无正文）') + '</span>' +
+            (meta.length ? '<span class="wbs-qexp-turn-meta">' + esc(meta.join(' · ')) + '</span>' : '') +
+          '</label>';
+        }).join('');
+        box.querySelectorAll('[data-qexp-turn-cb]').forEach(function (cb) {
+          cb.addEventListener('click', function (ev) {
+            var idx = Number(cb.getAttribute('data-qexp-turn-cb'));
+            var rowEl = cb.closest('[data-qexp-row-pos]');
+            var pos = rowEl ? Number(rowEl.getAttribute('data-qexp-row-pos')) : -1;
+            var nextVal = cb.checked;
+            if (ev.shiftKey && state.lastClickedPos >= 0 && pos >= 0) {
+              var lo = Math.min(state.lastClickedPos, pos);
+              var hi = Math.max(state.lastClickedPos, pos);
+              for (var k = lo; k <= hi; k++) {
+                if (rows[k]) state.selected[rows[k].index] = nextVal;
+              }
+              state.lastClickedPos = pos;
+              renderTurnList();
+              return;
+            }
+            state.selected[idx] = nextVal;
+            state.lastClickedPos = pos;
+            if (rowEl) rowEl.classList.toggle('is-checked', nextVal);
+            updateGoButtonAndCount();
+          });
+        });
+        updateGoButtonAndCount();
+      }
+      function render() {
+        var isPrint = state.format === 'pdf' || state.format === 'docx';
+        var showTpl = state.format === 'html' || isPrint;
+        var tplList = isPrint
+          ? [['matcha-print', '护眼手账打印版（默认）'], ['clean-print', '简约印刷'], ['academic', '学术留白']]
+          : [['matcha-print', '护眼手账打印版（默认）'], ['matcha-parchment', '护眼手账网页版'], ['obsidian-editorial', '曜石刊物'], ['aurora-glass', '极光玻璃'], ['swiss-minimal', '瑞士极简']];
+        var fmtList = [['html', 'HTML 网页'], ['pdf', 'PDF 文档'], ['docx', 'Word (.docx)'], ['md', 'Markdown'], ['json', 'JSON']];
+        mask.innerHTML =
+          '<div class="wbs-modal wbs-qexp-modal" role="dialog" aria-modal="true">' +
+            '<div class="wbs-modal-title">WorkDaddy 快速导出</div>' +
+            '<div class="wbs-qexp-sub">' + esc(state.resolvedTitle || ('会话 ' + String(sessionId).slice(0, 12))) + ' · 参考 Voyager，可按轮次勾选导出 · 点击后弹出系统「另存为」窗口</div>' +
+            '<div class="wbs-qexp-label">导出格式</div>' +
+            '<div class="wbs-qexp-pills">' + fmtList.map(function (it) { return '<button type="button" data-qexp-fmt="' + it[0] + '" class="' + (state.format === it[0] ? 'active' : '') + '">' + it[1] + '</button>'; }).join('') + '</div>' +
+            (showTpl
+              ? '<div class="wbs-qexp-label">' + (isPrint ? '文档印刷模板（简约省墨）' : '网页展示模板') + '</div>' +
+                '<div class="wbs-qexp-pills">' + tplList.map(function (it) { return '<button type="button" data-qexp-tpl="' + it[0] + '" class="' + (activeTemplate() === it[0] ? 'active' : '') + '">' + it[1] + '</button>'; }).join('') + '</div>'
+              : '') +
+            '<div class="wbs-qexp-turns-box">' +
+              '<div class="wbs-qexp-turns-head">' +
+                '<span class="wbs-qexp-label" style="margin:0">选择要导出的对话 <em data-qexp-sel-count class="wbs-qexp-sel-count">加载中…</em></span>' +
+                '<div class="wbs-qexp-mini-acts">' +
+                  '<button type="button" data-qexp-act="all">全选</button>' +
+                  '<button type="button" data-qexp-act="none">全不选</button>' +
+                  '<button type="button" data-qexp-act="invert">反选</button>' +
+                  '<button type="button" data-qexp-act="user">仅提问</button>' +
+                  '<button type="button" data-qexp-act="assistant">仅回复</button>' +
+                '</div>' +
+              '</div>' +
+              '<input type="search" class="wbs-qexp-search" data-qexp-search placeholder="搜索关键词筛选轮次（支持 Shift+点击连续勾选）" value="' + escAttr(state.search) + '">' +
+              '<div class="wbs-qexp-turn-list" data-qexp-turn-list></div>' +
+            '</div>' +
+            '<div class="wbs-qexp-checks">' +
+              '<label><input type="checkbox" data-qexp-opt="includeThinking"' + (state.includeThinking ? ' checked' : '') + '><span>包含思考过程</span></label>' +
+              '<label><input type="checkbox" data-qexp-opt="includeTools"' + (state.includeTools ? ' checked' : '') + '><span>包含工具调用</span></label>' +
+              '<label><input type="checkbox" data-qexp-opt="redact"' + (state.redact ? ' checked' : '') + '><span>自动脱敏密钥凭据</span></label>' +
+              '<label><input type="checkbox" data-qexp-opt="maskPaths"' + (state.maskPaths ? ' checked' : '') + '><span>隐藏本机用户名路径</span></label>' +
+              '<label><input type="checkbox" data-qexp-opt="brandPromo"' + (state.brandPromo ? ' checked' : '') + '><span>保留 WorkDaddy 分享页脚</span></label>' +
+              '<label><input type="checkbox" data-qexp-opt="reveal"' + (state.reveal ? ' checked' : '') + '><span>导出后打开文件位置</span></label>' +
+            '</div>' +
+            '<div class="wbs-modal-actions"><button class="wbs-modal-btn" type="button" data-qexp-close' + (state.busy ? ' disabled' : '') + '>取消</button><button class="wbs-modal-btn primary" type="button" data-qexp-go' + (state.busy ? ' disabled' : '') + '>' + (state.busy ? '正在等待选择保存位置 / 导出中…' : '选择保存位置并导出…') + '</button></div>' +
+          '</div>';
+        mask.querySelector('[data-qexp-close]').addEventListener('click', close);
+        mask.querySelectorAll('[data-qexp-fmt]').forEach(function (b) {
+          b.addEventListener('click', function () { state.format = b.getAttribute('data-qexp-fmt'); saveExportPrefs(); render(); });
+        });
+        mask.querySelectorAll('[data-qexp-tpl]').forEach(function (b) {
+          b.addEventListener('click', function () {
+            var v = b.getAttribute('data-qexp-tpl');
+            if (isPrint) state.printTemplate = v; else state.htmlTemplate = v;
+            saveExportPrefs(); render();
+          });
+        });
+        mask.querySelectorAll('[data-qexp-act]').forEach(function (b) {
+          b.addEventListener('click', function () {
+            var act = b.getAttribute('data-qexp-act');
+            var scope = state.search.trim() ? filteredTurns() : state.turns;
+            for (var i = 0; i < scope.length; i++) {
+              var t = scope[i];
+              if (act === 'all') state.selected[t.index] = true;
+              else if (act === 'none') state.selected[t.index] = false;
+              else if (act === 'invert') state.selected[t.index] = !state.selected[t.index];
+              else if (act === 'user') state.selected[t.index] = (t.role === 'user');
+              else if (act === 'assistant') state.selected[t.index] = (t.role === 'assistant');
+            }
+            renderTurnList();
+          });
+        });
+        var searchInput = mask.querySelector('[data-qexp-search]');
+        if (searchInput) {
+          searchInput.addEventListener('input', function () {
+            state.search = searchInput.value;
+            state.lastClickedPos = -1;
+            renderTurnList();
+          });
+        }
+        mask.querySelectorAll('[data-qexp-opt]').forEach(function (cb) {
+          cb.addEventListener('change', function () { state[cb.getAttribute('data-qexp-opt')] = cb.checked; });
+        });
+        mask.querySelector('[data-qexp-go]').addEventListener('click', function () {
+          if (state.busy) return;
+          var sel = selectedIndices();
+          var hasPartial = !state.turnsLoading && !state.turnsError && state.turns.length > 0 && sel.length < state.turns.length;
+          if (!state.turnsLoading && !state.turnsError && state.turns.length > 0 && sel.length === 0) {
+            toast('请至少选择 1 条对话再导出', true, root);
+            return;
+          }
+          state.busy = true;
+          render();
+          var payload = {
+            session: sessionId,
+            title: state.resolvedTitle || sessionTitle || '',
+            format: state.format,
+            template: activeTemplate(),
+            includeThinking: state.includeThinking,
+            includeTools: state.includeTools,
+            redact: state.redact,
+            maskPaths: state.maskPaths,
+            brandPromo: state.brandPromo,
+            reveal: state.reveal,
+            askPath: true,
+          };
+          if (hasPartial) payload.selectedTurns = sel;
+          api('/api/sessions/export-doc/save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          }).then(function (res) {
+            if (res && res.canceled) {
+              state.busy = false;
+              render();
+              return;
+            }
+            toast('已导出：' + (res && res.fileName ? res.fileName : '导出完成'), false, root);
+            close();
+          }).catch(function (err) {
+            toast('导出失败：' + (err.message || err), true, root);
+            state.busy = false;
+            render();
+          });
+        });
+        renderTurnList();
+      }
+      function close() { if (mask.isConnected) mask.remove(); }
+      mask.addEventListener('click', function (e) { e.stopPropagation(); if (e.target === mask && !state.busy) close(); });
+      render();
+      root.appendChild(mask);
+      api('/api/sessions/export-turns?session=' + encodeURIComponent(sessionId) + (sessionTitle ? '&title=' + encodeURIComponent(sessionTitle) : '')).then(function (d) {
+        if (!mask.isConnected) return;
+        state.turns = Array.isArray(d && d.turns) ? d.turns : [];
+        if (!state.resolvedTitle && d && d.title) state.resolvedTitle = d.title;
+        state.selected = {};
+        for (var i = 0; i < state.turns.length; i++) state.selected[state.turns[i].index] = true;
+        state.turnsLoading = false;
+        state.turnsError = '';
+        var sub = mask.querySelector('.wbs-qexp-sub');
+        if (sub && state.resolvedTitle) sub.textContent = state.resolvedTitle + ' · 参考 Voyager，可按轮次勾选导出 · 点击后弹出系统「另存为」窗口';
+        renderTurnList();
+      }).catch(function (err) {
+        if (!mask.isConnected) return;
+        state.turnsLoading = false;
+        state.turnsError = '未能读取对话列表：' + (err && err.message ? err.message : '未知错误');
+        renderTurnList();
+      });
+    }
+    function hasNativeForkButton(footer) {
+      return !!(footer && footer.querySelector('button[aria-label="从此处开始新对话"], svg[class*="forkActionIcon"]'));
+    }
     function syncForkButtons() {
       if (!sessState.fork) {
         hideForkTooltip();
@@ -7254,7 +7565,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       for (var i = 0; i < footers.length; i++) {
         var footer = footers[i];
         var feedback = footer.querySelector('[class*="assistantFeedback"]');
-        if (!feedback || feedback.querySelector('.wbs-fork-button')) continue;
+        if (!feedback) continue;
+        // WorkBuddy 5.13.2+ ships a native fork button ("从此处开始新对话"); avoid duplicating it.
+        if (hasNativeForkButton(footer)) {
+          var dup = feedback.querySelector('.wbs-fork-button');
+          if (dup) dup.remove();
+          continue;
+        }
+        if (feedback.querySelector('.wbs-fork-button')) continue;
         var frame = footer.closest('.cr-frame[data-cr-frame-id]');
         if (!frame) continue;
         var button = el('button', 'wbs-fork-button');
@@ -7270,6 +7588,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (forkSyncTimer) return;
       forkSyncTimer = setBuildTimeout(function () {
         forkSyncTimer = null;
+        syncQuickExportButtons();
         syncForkButtons();
       }, 120);
     }
@@ -10986,7 +11305,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           if (raw) {
             var p = JSON.parse(raw);
             if (p && typeof p === 'object') {
-              if (p.defaultTab === 'token' || p.defaultTab === 'credit' || p.defaultTab === 'live') def.defaultTab = p.defaultTab;
+              if (p.defaultTab === 'token' || p.defaultTab === 'credit' || p.defaultTab === 'live' || p.defaultTab === 'storage') def.defaultTab = p.defaultTab;
+              if (['matcha-print', 'obsidian-editorial', 'matcha-parchment', 'aurora-glass', 'swiss-minimal', 'clean-print', 'academic'].indexOf(p.exportTemplate) >= 0) def.exportTemplate = p.exportTemplate;
               if (typeof p.account === 'string') def.account = p.account;
               if (typeof p.includeSubagents === 'boolean') def.includeSubagents = p.includeSubagents;
               if (['day', 'week', 'month', 'year', 'cum'].indexOf(p.heatView) >= 0) def.heatView = p.heatView;
@@ -11006,16 +11326,17 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         } catch (_) {}
       }
       var usagePrefs = loadUsagePrefs();
-      var startTab = (initialTab === 'token' || initialTab === 'credit' || initialTab === 'live') ? initialTab : (['token', 'live'].indexOf(usagePrefs.defaultTab) >= 0 ? usagePrefs.defaultTab : 'credit');
+      var startTab = (initialTab === 'token' || initialTab === 'credit' || initialTab === 'live' || initialTab === 'storage') ? initialTab : (['token', 'live', 'storage'].indexOf(usagePrefs.defaultTab) >= 0 ? usagePrefs.defaultTab : 'credit');
       var mask = document.createElement('div');
       mask.id = 'wbs-token-stats-modal';
       mask.className = 'wbs-modal-mask wbs-usage-modal-mask';
       mask.innerHTML = '<div class="wbs-modal wbs-token-stats-modal" role="dialog" aria-modal="true" aria-labelledby="wbs-token-stats-title">' +
         '<div class="wbs-usage-header"><div class="wbs-token-stats-head"><div class="wbs-modal-title" id="wbs-token-stats-title">用量统计</div>' +
         '<button class="wbs-icon-btn wbs-usage-refresh" type="button" data-usage-refresh title="刷新统计" aria-label="刷新统计">' + USAGE_REFRESH_ICON + '</button></div>' +
-        '<div class="wbs-usage-tabs"><button type="button"' + (startTab === 'credit' ? ' class="active"' : '') + ' data-usage-tab="credit">积分</button><button type="button"' + (startTab === 'token' ? ' class="active"' : '') + ' data-usage-tab="token">Token</button><button type="button"' + (startTab === 'live' ? ' class="active"' : '') + ' data-usage-tab="live">实时请求</button>' +
+        '<div class="wbs-usage-tabs"><button type="button"' + (startTab === 'credit' ? ' class="active"' : '') + ' data-usage-tab="credit">积分</button><button type="button"' + (startTab === 'token' ? ' class="active"' : '') + ' data-usage-tab="token">Token</button><button type="button"' + (startTab === 'live' ? ' class="active"' : '') + ' data-usage-tab="live">实时请求</button><button type="button"' + (startTab === 'storage' ? ' class="active"' : '') + ' data-usage-tab="storage">存储体检</button>' +
         '<button type="button" class="wbs-usage-set-default" data-usage-set-default title="下次打开用量统计时默认停留在此页签">' + (usagePrefs.defaultTab === startTab ? '已设为默认' : '设为默认') + '</button></div></div><div class="wbs-usage-scroll wbs-usage-dashboard">' +
         '<div data-usage-pane="live"' + (startTab === 'live' ? '' : ' hidden') + '><div class="wbs-live-pane" id="wbs-live-pane"></div></div>' +
+        '<div data-usage-pane="storage"' + (startTab === 'storage' ? '' : ' hidden') + '><div class="wbs-storage-pane" id="wbs-storage-pane"></div></div>' +
         '<div data-usage-pane="token"' + (startTab === 'token' ? '' : ' hidden') + '>' +
         '<div class="wbs-ctx-overview" id="wbs-ctx-overview"></div>' +
         '<div class="wbs-ctx-legacy-title">近期明细（1–90 天，原统计口径）</div>' +
@@ -11054,6 +11375,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var curTab = mask.querySelector('[data-usage-tab].active').getAttribute('data-usage-tab');
         if (curTab === 'credit') loadCredits();
         else if (curTab === 'live') loadLivePane();
+        else if (curTab === 'storage') loadStoragePane(true);
         else { api('/api/usage/reindex', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(function () {}); loadCtxOverview(true); load(true); }
       });
       mask.addEventListener('click', function (event) { event.stopPropagation(); if (event.target === mask) closeStats(); });
@@ -11237,8 +11559,131 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           if (tab === 'credit' && (changed || !creditLoaded)) loadCredits();
           if (tab === 'token') { loadCtxOverview(false); if (!hasStats && !tokenBusy) load(); }
           if (tab === 'live') loadLivePane();
+          if (tab === 'storage') loadStoragePane(false);
         });
       });
+      var storagePaneEl = mask.querySelector('#wbs-storage-pane');
+      var storageState = { loaded: false, loading: false, data: null };
+      function renderStoragePane() {
+        if (!storagePaneEl) return;
+        if (storageState.loading && !storageState.data) {
+          storagePaneEl.innerHTML = '<div class="wbs-token-stats-empty" style="padding:26px;text-align:center">正在只读扫描 projects/ 存储占用…</div>';
+          return;
+        }
+        var d = storageState.data;
+        if (!d || !d.ok) {
+          storagePaneEl.innerHTML = '<div class="wbs-token-stats-empty" style="padding:26px;text-align:center">暂未获取到存储体检数据，请点右上角刷新。</div>';
+          return;
+        }
+        var rec = d.reclaimable || {};
+        var catHtml = (d.categories || []).map(function (c) {
+          return '<div class="wbs-st-bar-row"><span>' + esc(c.label) + '</span><div class="wbs-st-bar-track"><i style="width:' + Math.max(1, c.pct) + '%"></i></div><b>' + esc(c.sizeLabel) + '</b><em>' + c.pct + '%</em></div>';
+        }).join('');
+        var ageHtml = (d.ageBuckets || []).map(function (a) {
+          return '<div class="wbs-st-bar-row"><span>' + esc(a.label) + '</span><div class="wbs-st-bar-track"><i style="width:' + Math.max(1, a.pct) + '%"></i></div><b>' + esc(a.sizeLabel) + '</b><em>' + a.pct + '%</em></div>';
+        }).join('');
+        var topHtml = (d.topSessions || []).slice(0, 20).map(function (s) {
+          var badge = s.recommend === 'delete_orphan' ? '<em class="wbs-st-tag is-danger">已删孤儿</em>'
+            : (s.recommend === 'archive' ? '<em class="wbs-st-tag is-warn">建议归档</em>' : '<em class="wbs-st-tag">活跃</em>');
+          var dupTag = (s.copyCount && s.copyCount > 1) ? '<em class="wbs-st-tag is-dup" title="跨账号同步副本共 ' + s.copyCount + ' 份，合计 ' + escAttr(s.combinedSizeLabel || s.sizeLabel) + '">×' + s.copyCount + ' 副本</em>' : '';
+          return '<div class="wbs-st-row" title="' + escAttr((s.cwd || s.workspace) + (s.copyCount > 1 ? '\n跨账号副本合计：' + (s.combinedSizeLabel || s.sizeLabel) : '')) + '">' +
+            '<span class="wbs-st-title">' + badge + dupTag + esc(s.title || s.sessionId.slice(0, 12)) + '</span>' +
+            '<span>' + s.ageDays + ' 天前</span>' +
+            '<b>' + esc(s.sizeLabel) + '</b>' +
+            '<em>' + s.pct + '%</em>' +
+            '<button type="button" class="wbs-st-exp" data-st-export="' + escAttr(s.sessionId) + '" data-st-title="' + escAttr(s.title || '') + '" title="打开多格式导出（可选保存位置）">导出</button></div>';
+        }).join('');
+        var tplOpts = [['matcha-print', '护眼手账打印版（默认）'], ['matcha-parchment', '护眼手账网页版'], ['obsidian-editorial', '曜石刊物'], ['aurora-glass', '极光玻璃'], ['swiss-minimal', '瑞士极简']].map(function (it) {
+          return '<option value="' + it[0] + '"' + ((usagePrefs.exportTemplate || 'matcha-print') === it[0] ? ' selected' : '') + '>' + it[1] + '</option>';
+        }).join('');
+        storagePaneEl.innerHTML =
+          '<div class="wbs-ctx-hero-grid">' +
+            '<div class="wbs-ctx-card is-primary"><div class="wbs-ctx-card-head"><span>projects/ 总占用</span><em>只读体检</em></div><strong class="wbs-ctx-big">' + esc(d.totalSizeLabel || '0 B') + '</strong><div class="wbs-ctx-sub">' + fmtExact(d.totalFiles || 0) + ' 文件 · ' + fmtExact(d.uniqueSessions || d.totalSessions || 0) + ' 唯一会话</div></div>' +
+            '<div class="wbs-ctx-card"><div class="wbs-ctx-card-head"><span>重复副本占用</span><em>已去重展示</em></div><strong>' + esc(rec.duplicateCopyLabel || '0 B') + '</strong><div class="wbs-ctx-sub">多出 ' + (rec.duplicateCopyCount || 0) + ' 份同步副本</div></div>' +
+            '<div class="wbs-ctx-card"><div class="wbs-ctx-card-head"><span>已删孤儿文件</span><em>可回收</em></div><strong>' + esc(rec.deletedOrphanLabel || '0 B') + '</strong><div class="wbs-ctx-sub">90 天以上 ' + esc(rec.staleOver90dLabel || '0 B') + '</div></div>' +
+            '<div class="wbs-ctx-card"><div class="wbs-ctx-card-head"><span>超大会话 (≥10MB)</span><em>大户</em></div><strong>' + (rec.hugeCount || 0) + '</strong><div class="wbs-ctx-sub">可在「会话」页处理</div></div>' +
+          '</div>' +
+          '<div class="wbs-st-cols"><div class="wbs-ctx-model-box"><div class="wbs-token-stats-section-title">按类型分布</div>' + catHtml + '</div>' +
+          '<div class="wbs-ctx-model-box"><div class="wbs-token-stats-section-title">按时间分布</div>' + ageHtml + '</div></div>' +
+          '<div class="wbs-ctx-model-box"><div class="wbs-token-stats-section-title wbs-st-sec-head"><span>占用 Top 20 会话<small>已折叠跨账号重复副本 · 不自动删文件</small></span><label class="wbs-ctx-scope"><span>网页默认模板</span><select data-st-template>' + tplOpts + '</select></label></div><div class="wbs-st-table">' + topHtml + '</div></div>';
+        var tplSel = storagePaneEl.querySelector('[data-st-template]');
+        if (tplSel) tplSel.addEventListener('change', function () { usagePrefs.exportTemplate = tplSel.value; saveUsagePrefs({ exportTemplate: tplSel.value }); });
+        storagePaneEl.querySelectorAll('[data-st-export]').forEach(function (btn) {
+          btn.addEventListener('click', function () { openQuickExportModal(btn.getAttribute('data-st-export'), btn.getAttribute('data-st-title') || '', usagePrefs.exportTemplate || 'matcha-print'); });
+        });
+      }
+      function loadStoragePane(force) {
+        if (!storagePaneEl || !mask.isConnected) return;
+        if (storageState.loading || (storageState.loaded && !force)) { renderStoragePane(); return; }
+        storageState.loading = true;
+        renderStoragePane();
+        api('/api/sessions/storage-audit?hugeMb=10&staleDays=30&limit=30').then(function (d) {
+          if (!mask.isConnected) return;
+          storageState.data = d;
+          storageState.loaded = true;
+          storageState.loading = false;
+          renderStoragePane();
+        }).catch(function () {
+          if (!mask.isConnected) return;
+          storageState.loading = false;
+          renderStoragePane();
+        });
+      }
+      function downloadSessionDoc(sessionId, format, template, triggerBtn) {
+        if (!sessionId) return;
+        var fmt = ['html', 'md', 'json'].indexOf(format) >= 0 ? format : 'html';
+        var tpl = template || usagePrefs.exportTemplate || 'matcha-print';
+        var prevText = triggerBtn ? triggerBtn.textContent : '';
+        if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = '导出中…'; }
+        api('/api/sessions/export-doc/save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            session: sessionId,
+            format: fmt,
+            template: tpl,
+            redact: true,
+            maskPaths: true,
+            includeThinking: true,
+            includeTools: true,
+            brandPromo: true,
+            reveal: true,
+          }),
+        }).then(function (res) {
+          if (typeof toast === 'function') toast('已导出到下载目录：' + (res && res.fileName ? res.fileName : 'WorkDaddy'), false, root);
+        }).catch(function (err) {
+          if (typeof toast === 'function') toast('导出会话文档失败：' + (err.message || err), true, root);
+        }).finally(function () {
+          if (triggerBtn) { triggerBtn.disabled = false; triggerBtn.textContent = prevText || '导出'; }
+        });
+      }
+      function downloadUsageReport(format, triggerBtn) {
+        var fmt = format === 'md' ? 'md' : 'html';
+        var theme = document.documentElement.getAttribute('data-wbs-theme-id') === 'eye-care' ? 'eye-care' : (document.documentElement.classList.contains('cb-dark') ? 'obsidian' : 'light');
+        var prevText = triggerBtn ? triggerBtn.textContent : '';
+        if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = '生成中…'; }
+        api('/api/usage/report/save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            format: fmt,
+            theme: theme,
+            redact: true,
+            includeCost: usagePrefs.showCost !== false,
+            includeSubagents: ctxState.includeSubagents !== false,
+            account: ctxState.account || '',
+            askPath: true,
+            reveal: true,
+          }),
+        }).then(function (res) {
+          if (res && res.canceled) return;
+          if (typeof toast === 'function') toast('战报已导出：' + (res && res.fileName ? res.fileName : 'WorkDaddy'), false, root);
+        }).catch(function (err) {
+          if (typeof toast === 'function') toast('导出战报失败：' + (err.message || err), true, root);
+        }).finally(function () {
+          if (triggerBtn) { triggerBtn.disabled = false; triggerBtn.textContent = prevText; }
+        });
+      }
       var livePaneEl = mask.querySelector('#wbs-live-pane');
       var liveState = { limit: 150, search: '', includeSubagents: true, loaded: false, requests: [], totalMatched: 0, runway: null };
       function fmtReqTime(ts) {
@@ -11582,6 +12027,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             '<label class="wbs-ctx-check"><input type="checkbox" data-ctx-subagents' + (ctxState.includeSubagents ? ' checked' : '') + '><span>包含子代理' + (subInfo.total ? ' (' + esc(formatTokenCount(subInfo.total)) + ')' : '') + '</span></label>' +
             ctxLine +
             '<span class="wbs-ctx-idx-status' + (idx.state === 'building' ? ' is-building' : '') + '" title="独立 SQLite 增量索引，不改动官方 workbuddy.db">' + esc(idxLabel) + '</span>' +
+            '<span class="wbs-ctx-report-btns"><button type="button" data-ctx-report="html" title="导出自包含 HTML 成就战报（默认脱敏）">导出战报 HTML</button><button type="button" data-ctx-report="md" title="导出 Markdown 用量战报">MD</button></span>' +
           '</div>' +
           costBannerHtml +
           '<div class="wbs-ctx-hero-grid">' +
@@ -11618,6 +12064,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (sel) sel.addEventListener('change', function () { ctxState.account = sel.value; saveUsagePrefs({ account: sel.value }); loadCtxOverview(false); });
         var subCb = ctxOverviewEl.querySelector('[data-ctx-subagents]');
         if (subCb) subCb.addEventListener('change', function () { ctxState.includeSubagents = subCb.checked; saveUsagePrefs({ includeSubagents: subCb.checked }); loadCtxOverview(false); });
+        ctxOverviewEl.querySelectorAll('[data-ctx-report]').forEach(function (btn) {
+          btn.addEventListener('click', function () { downloadUsageReport(btn.getAttribute('data-ctx-report'), btn); });
+        });
         ctxOverviewEl.querySelectorAll('[data-ctx-view]').forEach(function (btn) {
           btn.addEventListener('click', function () { ctxState.view = btn.getAttribute('data-ctx-view'); saveUsagePrefs({ heatView: ctxState.view }); renderCtxOverview(); });
         });
@@ -11835,6 +12284,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var initActiveTab = mask.querySelector('[data-usage-tab].active').getAttribute('data-usage-tab');
       if (initActiveTab === 'credit') loadCredits();
       else if (initActiveTab === 'live') loadLivePane();
+      else if (initActiveTab === 'storage') loadStoragePane(false);
       else { loadCtxOverview(false); load(); }
     }
 
@@ -23082,7 +23532,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       debugPanel.remove();
       var tags = document.querySelectorAll('.wbs-queue-tag');
       Array.prototype.forEach.call(tags, function (tag) { tag.remove(); });
-      document.querySelectorAll('.wbs-fork-button').forEach(function (button) { button.remove(); });
+      document.querySelectorAll('.wbs-fork-button, .wbs-quick-export-button').forEach(function (button) { button.remove(); });
+      var qexpModal = document.getElementById('wbs-quick-export-modal');
+      if (qexpModal) qexpModal.remove();
       if (css) css.remove();
       if (window.__wbsDiag === buildDiag) {
         try { delete window.__wbsDiag; } catch (e) { window.__wbsDiag = null; }
@@ -23638,12 +24090,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '@media(max-width:620px){.wbs-session-usage-summary{padding-left:0;padding-right:0}.wbs-session-usage-main{gap:9px}.wbs-session-usage-popover{width:calc(100vw - 16px)}}',
     '.wbs-daily-rings,.wbs-status-popover{--wbs-ring-growth:var(--wb-button-primary-bg);--wbs-ring-rewards:var(--wb-button-primary-bg);--wbs-ring-cat:var(--wb-button-primary-bg);--wbs-tip-credit:var(--wb-button-primary-bg);--wbs-liquid-fill:var(--wb-button-primary-bg);--wbs-liquid-bg:color-mix(in srgb,var(--wb-button-primary-bg) 12%,var(--wb-bg-secondary,#f6f7f8));--wbs-liquid-ink:color-mix(in srgb,var(--wb-button-primary-bg) 72%,var(--wb-color-text-primary,#1f1f1f))}',
     '.wbs-root.wbs-no-stash .wbs-stash-inline{display:none !important}',
-    '.wbs-fork-button{display:flex;flex:0 0 24px;align-items:center;justify-content:center;width:24px;height:24px;box-sizing:border-box;padding:0;border:0;border-radius:8px;background:transparent;color:var(--wb-icon-secondary,rgba(0,0,0,.7));cursor:pointer;transition:color .15s ease,background-color .15s ease}',
-    '.wbs-fork-button:hover{background:var(--wb-bg-hover,rgba(0,0,0,.06));color:var(--wb-color-text-primary,#1f1f1f)}',
-    '.wbs-fork-button:focus-visible{outline:2px solid var(--wb-accent-blue,#4f86ff);outline-offset:2px}',
-    '.wbs-fork-button:disabled{opacity:.45;cursor:default}',
-    'html.cb-dark .wbs-fork-button,html[data-theme="dark"] .wbs-fork-button,body[data-vscode-theme-name*="dark" i] .wbs-fork-button{color:var(--wb-icon-secondary,rgba(255,255,255,.7))}',
-    'html.cb-dark .wbs-fork-button:hover,html[data-theme="dark"] .wbs-fork-button:hover,body[data-vscode-theme-name*="dark" i] .wbs-fork-button:hover{color:var(--wb-color-text-primary,#f2f3f5);background:var(--wb-bg-hover,rgba(255,255,255,.1))}',
+    '.wbs-fork-button,.wbs-quick-export-button{display:flex;flex:0 0 24px;align-items:center;justify-content:center;width:24px;height:24px;box-sizing:border-box;padding:0;border:0;border-radius:8px;background:transparent;color:var(--wb-icon-secondary,rgba(0,0,0,.7));cursor:pointer;transition:color .15s ease,background-color .15s ease}',
+    '.wbs-fork-button:hover,.wbs-quick-export-button:hover{background:var(--wb-bg-hover,rgba(0,0,0,.06));color:var(--wb-color-text-primary,#1f1f1f)}',
+    '.wbs-fork-button:focus-visible,.wbs-quick-export-button:focus-visible{outline:2px solid var(--wb-accent-blue,#4f86ff);outline-offset:2px}',
+    '.wbs-fork-button:disabled,.wbs-quick-export-button:disabled{opacity:.45;cursor:default}',
+    'html.cb-dark .wbs-fork-button,html[data-theme="dark"] .wbs-fork-button,body[data-vscode-theme-name*="dark" i] .wbs-fork-button,html.cb-dark .wbs-quick-export-button,html[data-theme="dark"] .wbs-quick-export-button,body[data-vscode-theme-name*="dark" i] .wbs-quick-export-button{color:var(--wb-icon-secondary,rgba(255,255,255,.7))}',
+    'html.cb-dark .wbs-fork-button:hover,html[data-theme="dark"] .wbs-fork-button:hover,body[data-vscode-theme-name*="dark" i] .wbs-fork-button:hover,html.cb-dark .wbs-quick-export-button:hover,html[data-theme="dark"] .wbs-quick-export-button:hover,body[data-vscode-theme-name*="dark" i] .wbs-quick-export-button:hover{color:var(--wb-color-text-primary,#f2f3f5);background:var(--wb-bg-hover,rgba(255,255,255,.1))}',
     /* 会话消息索引：跟随官方消息视口定位，tooltip 使用主题感知的毛玻璃表面 */
     'html[data-wbs-message-nav] aside.conversation-history-navigation{display:none!important}',
     '.wbs-message-nav-root{position:fixed;width:24px;z-index:1000;pointer-events:none;user-select:none;-webkit-user-select:none;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--wb-color-text-primary,#1f1f1f)}',
@@ -24709,6 +25161,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-live-row{display:grid;grid-template-columns:108px minmax(0,1.2fr) minmax(0,1fr) 62px 46px 56px 62px;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--wb-border-subtle,#eee);font-size:10.5px;color:var(--wb-color-text-secondary,#667085);cursor:pointer;transition:background .12s}.wbs-live-row:last-child{border-bottom:0}.wbs-live-row:hover:not(.is-head){background:var(--wb-bg-hover,rgba(0,0,0,.04))}.wbs-live-row.is-copied{background:color-mix(in srgb,var(--wbs-ctx-accent,#22a06b) 16%,transparent)}',
     '.wbs-live-row.is-head{cursor:default;background:var(--wb-bg-tertiary,#f4f5f7);font-weight:600;color:var(--wb-color-text-secondary,#667085)}.wbs-live-row span,.wbs-live-row b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wbs-live-row b{text-align:right;font-variant-numeric:tabular-nums;color:var(--wb-color-text-primary,#1f1f1f)}.wbs-live-row.is-head b{color:inherit}.wbs-live-time{font-variant-numeric:tabular-nums}',
     '.wbs-live-badge{display:inline-block;margin-right:4px;padding:0 4px;border-radius:4px;font-style:normal;font-size:9.5px;background:var(--wb-bg-tertiary,#e5e7eb);color:var(--wb-color-text-primary,#1f1f1f)}.wbs-live-badge.is-sub{background:color-mix(in srgb,var(--wbs-ctx-accent,#22a06b) 18%,transparent);color:var(--wbs-ctx-accent,#22a06b)}',
+    '.wbs-ctx-report-btns{display:inline-flex;gap:4px}.wbs-ctx-report-btns button{height:24px;padding:0 8px;border:1px solid var(--wb-border-default,#d0d5dd);border-radius:6px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;font-size:10.5px;cursor:pointer}.wbs-ctx-report-btns button:hover{border-color:var(--wbs-ctx-accent,#22a06b);color:var(--wbs-ctx-accent,#22a06b)}',
+    '.wbs-storage-pane{display:flex;flex-direction:column;gap:10px;margin:12px 0}',
+    '.wbs-st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}',
+    '.wbs-st-bar-row{display:grid;grid-template-columns:138px minmax(0,1fr) 68px 46px;gap:8px;align-items:center;min-height:24px;font-size:11px;color:var(--wb-color-text-secondary,#667085)}.wbs-st-bar-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--wb-color-text-primary,#1f1f1f)}.wbs-st-bar-row b,.wbs-st-bar-row em{text-align:right;font-style:normal;font-variant-numeric:tabular-nums}.wbs-st-bar-row b{color:var(--wb-color-text-primary,#1f1f1f)}',
+    '.wbs-st-bar-track{height:6px;border-radius:999px;background:var(--wb-bg-tertiary,#ebedf0);overflow:hidden}.wbs-st-bar-track>i{display:block;height:100%;border-radius:inherit;background:var(--wbs-ctx-accent,#22a06b)}',
+    '.wbs-st-table{display:flex;flex-direction:column;gap:2px}.wbs-st-row{display:grid;grid-template-columns:minmax(0,1fr) 68px 68px 46px 52px;gap:8px;align-items:center;min-height:26px;font-size:11px;color:var(--wb-color-text-secondary,#667085);border-bottom:1px solid var(--wb-border-subtle,#eee)}.wbs-st-row:last-child{border-bottom:0}.wbs-st-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--wb-color-text-primary,#1f1f1f)}.wbs-st-row b,.wbs-st-row em{text-align:right;font-style:normal;font-variant-numeric:tabular-nums}.wbs-st-row b{color:var(--wb-color-text-primary,#1f1f1f)}',
+    '.wbs-st-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.wbs-st-exp{height:22px;padding:0 7px;border:1px solid var(--wb-border-default,#d0d5dd);border-radius:5px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;font-size:10px;cursor:pointer}.wbs-st-exp:hover{border-color:var(--wbs-ctx-accent,#22a06b);color:var(--wbs-ctx-accent,#22a06b)}',
+    '.wbs-st-tag{display:inline-block;margin-right:5px;padding:1px 5px;border-radius:4px;font-style:normal;font-size:9.5px;background:var(--wb-bg-tertiary,#e5e7eb);color:var(--wb-color-text-secondary,#667085)}.wbs-st-tag.is-warn{background:rgba(217,119,6,.16);color:#b45309}.wbs-st-tag.is-danger{background:rgba(220,38,38,.16);color:#b91c1c}.wbs-st-tag.is-dup{background:rgba(59,130,246,.14);color:#2563eb}',
+    '.wbs-qexp-modal{width:min(620px,calc(100vw - 32px));max-height:calc(100vh - 48px);overflow-y:auto;padding:18px 20px;display:flex;flex-direction:column;gap:10px}.wbs-qexp-sub{font-size:11.5px;color:var(--wb-color-text-secondary,#667085);margin-top:-4px;overflow-wrap:anywhere}.wbs-qexp-label{font-size:11.5px;font-weight:600;color:var(--wb-color-text-primary,#1f1f1f);margin-top:2px}.wbs-qexp-pills{display:flex;flex-wrap:wrap;gap:6px}.wbs-qexp-pills button{height:28px;padding:0 11px;border:1px solid var(--wb-border-default,#d0d5dd);border-radius:7px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-secondary,#667085);font:inherit;font-size:11.5px;cursor:pointer}.wbs-qexp-pills button.active{border-color:var(--wbs-ctx-accent,#3b6d11);background:color-mix(in srgb,var(--wbs-ctx-accent,#3b6d11) 12%,transparent);color:var(--wb-color-text-primary,#1f1f1f);font-weight:600}.wbs-qexp-turns-box{display:flex;flex-direction:column;gap:7px;padding:9px 10px;border:1px solid var(--wb-border-subtle,#e5e7eb);border-radius:9px;background:var(--wb-bg-secondary,#fafafa)}.wbs-qexp-turns-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.wbs-qexp-sel-count{font-style:normal;font-weight:500;font-size:11px;color:var(--wbs-ctx-accent,#3b6d11);margin-left:6px}.wbs-qexp-mini-acts{display:flex;flex-wrap:wrap;gap:4px}.wbs-qexp-mini-acts button{height:22px;padding:0 7px;border:1px solid var(--wb-border-default,#d0d5dd);border-radius:5px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-secondary,#667085);font:inherit;font-size:10.5px;cursor:pointer}.wbs-qexp-mini-acts button:hover{border-color:var(--wbs-ctx-accent,#3b6d11);color:var(--wb-color-text-primary,#1f1f1f)}.wbs-qexp-search{width:100%;height:28px;box-sizing:border-box;padding:0 9px;border:1px solid var(--wb-border-default,#d0d5dd);border-radius:6px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;font-size:11.5px;outline:none}.wbs-qexp-search:focus{border-color:var(--wbs-ctx-accent,#3b6d11)}.wbs-qexp-turn-list{display:flex;flex-direction:column;gap:3px;max-height:210px;overflow-y:auto;padding-right:2px}.wbs-qexp-turn-row{display:flex;align-items:center;gap:7px;padding:5px 7px;border:1px solid transparent;border-radius:6px;font-size:11.5px;color:var(--wb-color-text-primary,#1f1f1f);cursor:pointer;user-select:none}.wbs-qexp-turn-row:hover{background:var(--wb-bg-hover,rgba(0,0,0,.05))}.wbs-qexp-turn-row.is-checked{background:color-mix(in srgb,var(--wbs-ctx-accent,#3b6d11) 8%,transparent);border-color:color-mix(in srgb,var(--wbs-ctx-accent,#3b6d11) 24%,transparent)}.wbs-qexp-turn-row input{margin:0;flex:0 0 auto;accent-color:var(--wbs-ctx-accent,#3b6d11)}.wbs-qexp-turn-num{flex:0 0 26px;font-family:var(--wb-font-code-family,monospace);font-size:10.5px;color:var(--wb-color-text-secondary,#667085)}.wbs-qexp-turn-role{flex:0 0 auto;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:600;background:color-mix(in srgb,var(--wbs-ctx-accent,#3b6d11) 14%,transparent);color:var(--wbs-ctx-accent,#3b6d11)}.wbs-qexp-turn-role.is-user{background:var(--wb-bg-tertiary,#e5e7eb);color:var(--wb-color-text-primary,#1f1f1f)}.wbs-qexp-turn-preview{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wbs-qexp-turn-meta{flex:0 0 auto;font-size:10px;color:var(--wb-color-text-secondary,#667085);white-space:nowrap}.wbs-qexp-turn-empty{padding:14px 8px;text-align:center;font-size:11.5px;color:var(--wb-color-text-secondary,#667085)}.wbs-qexp-checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;padding:8px 10px;border:1px solid var(--wb-border-subtle,#e5e7eb);border-radius:8px;background:var(--wb-bg-secondary,#fafafa);font-size:11px;color:var(--wb-color-text-secondary,#667085)}.wbs-qexp-checks label{display:flex;align-items:center;gap:6px;cursor:pointer}.wbs-qexp-checks input{margin:0;accent-color:var(--wbs-ctx-accent,#3b6d11)}',
+    '@media(max-width:700px){.wbs-st-cols{grid-template-columns:1fr}}',
     '@media(max-width:760px){.wbs-ctx-heat-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.wbs-quota-cap-label{display:none}}',
     '.wbs-ctx-ring{display:block;transform:rotate(-90deg);flex-shrink:0}.wbs-ctx-ring-bg{fill:none;stroke:var(--wb-border-default,rgba(0,0,0,.14));stroke-width:2.2}.wbs-ctx-ring-fg{fill:none;stroke:var(--wbs-ctx-accent);stroke-width:2.2;stroke-linecap:round;transition:stroke-dashoffset .25s ease,stroke .2s}.wbs-ctx-ring-fg[data-level="warn"]{stroke:var(--wb-status-warning,#d97706)}.wbs-ctx-ring-fg[data-level="crit"]{stroke:var(--wb-status-error,#dc2626)}.wbs-ctx-ring-fg[data-level="none"]{stroke:var(--wb-icon-tertiary,#9aa0a6)}',
     '.wbs-ctx-cap-sep{opacity:.45;font-weight:400}.wbs-ctx-cap-total{color:var(--wb-color-text-primary,#1f1f1f)}.wbs-ctx-cap-dot{width:6px;height:6px;border-radius:50%;background:var(--wb-status-info,#0ea5e9);animation:wbs-ctx-pulse 1.2s ease-in-out infinite}.wbs-ctx-cap-dot[hidden]{display:none}@keyframes wbs-ctx-pulse{0%,100%{opacity:1}50%{opacity:.25}}',

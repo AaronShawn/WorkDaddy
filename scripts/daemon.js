@@ -190,7 +190,14 @@ const { scanTokenStatsCached, scanTokenWindow, tokenStatsCacheReady } = require(
 const { queryUsageDetail } = require('./usage-detail.js');
 const { createUsageIndex } = require('./usage-index.js');
 const { estimateBreakdownCost, formatMoney, computeSubscriptionRoi } = require('./usage-pricing.js');
+const { renderUsageReportHtml, renderUsageReportMarkdown } = require('./usage-share-report.js');
 const { summarizeRunway } = require('./quota-runway.js');
+const { auditSessionStorage } = require('./session-storage-audit.js');
+const { EXPORT_TEMPLATES, PRINT_TEMPLATES, getTemplateMeta } = require('./session-export-templates.js');
+const { redactText, parseWorkBuddyTranscript, filterParsedTurns, summarizeParsedTurns, exportSessionMarkdown, exportSessionHtml, exportSessionJson } = require('./session-export-doc.js');
+const { DOCX_TEMPLATES, buildSessionDocxBuffer } = require('./session-export-docx.js');
+const { findBrowserExecutable, renderHtmlToPdfFile } = require('./session-export-pdf.js');
+const { pickSaveFilePath } = require('./save-dialog.js');
 const { classifyCheckinResult, checkinEndpointsForToken } = require('./checkin-result.js');
 const {
   DAY_MS: TOKEN_REFRESH_DAY_MS,
@@ -736,8 +743,8 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         标题栏上下文胶囊与活动热力图，并优化后台同步与 JSONL 解析开销；兼容 WorkBuddy 5.14.1+
 //         macOS 开发模式 CDP 启动与 dev 认证文件（issue #47/#48）。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.18.0';
-const DAEMON_BUILD_ID = 'release-1.18.0-context-viewer-observability';
+const DAEMON_VERSION = '1.19.0';
+const DAEMON_BUILD_ID = 'release-1.19.0-context-viewer-reports-export';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -15948,6 +15955,298 @@ function handleApi(req, res) {
       includeSubagents,
     });
     return json(res, 200, { ok: true, ...activity });
+  }
+
+  function saveExportedFile(fileName, content) {
+    const os = require('node:os');
+    const outDir = path.join(os.homedir(), 'Downloads', 'WorkDaddy');
+    fs.mkdirSync(outDir, { recursive: true });
+    const safeName = String(fileName || 'workdaddy-export.html').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+    const ext = path.extname(safeName);
+    const stem = safeName.slice(0, safeName.length - ext.length);
+    let target = path.join(outDir, safeName);
+    let n = 1;
+    while (fs.existsSync(target) && n < 100) {
+      target = path.join(outDir, `${stem}-${n}${ext}`);
+      n++;
+    }
+    fs.writeFileSync(target, content, 'utf8');
+    return target;
+  }
+
+  function revealExportedFile(filePath) {
+    if (!filePath || !fs.existsSync(filePath)) return;
+    try {
+      const cmd = IS_WIN ? 'explorer.exe' : IS_LINUX ? 'xdg-open' : '/usr/bin/open';
+      const args = IS_WIN ? [`/select,${filePath}`] : IS_LINUX ? [path.dirname(filePath)] : ['-R', filePath];
+      spawn(cmd, args, { detached: true, stdio: 'ignore' }).unref();
+    } catch (_) {}
+  }
+
+  function buildUsageReportResult(params) {
+    const format = params.format === 'md' ? 'md' : 'html';
+    const theme = ['obsidian', 'eye-care', 'light'].includes(params.theme) ? params.theme : 'eye-care';
+    const redactAccount = params.redact !== '0' && params.redact !== false;
+    const includeCost = params.includeCost !== '0' && params.includeCost !== false;
+    const includeSubagents = params.includeSubagents !== '0' && params.includeSubagents !== false;
+    const account = params.account || '';
+    const accounts = listAccounts(DATA_DIR);
+    const curAcct = currentAccount();
+    const summary = USAGE_INDEX.getSummary({ account, includeSubagents, accounts });
+    const activity = USAGE_INDEX.getActivity({ account, includeSubagents });
+    const breakdown = USAGE_INDEX.getBreakdown({ range: 'all', account, includeSubagents, accounts });
+    const cost = includeCost ? estimateBreakdownCost(breakdown.models) : null;
+    const matchedAcct = account ? accounts.find((a) => a.uid === account) : curAcct;
+    const reportData = {
+      allTime: summary.allTime,
+      today: summary.today,
+      month: summary.month,
+      year: summary.year,
+      activeDays: summary.allTime && summary.allTime.activeDays || 0,
+      coverageStart: summary.allTime && summary.allTime.firstDay || '',
+      coverageEnd: summary.allTime && summary.allTime.lastDay || '',
+      uniqueCalls: summary.index && summary.index.uniqueCalls || (summary.allTime && summary.allTime.calls) || 0,
+      duplicateRefs: summary.index && summary.index.duplicateRefs || 0,
+      models: breakdown.models || [],
+      activityDays: activity.days || [],
+      cost,
+      accountLabel: account ? ((matchedAcct && matchedAcct.nickname) || account) : '全部账号（已去重）',
+    };
+    const opts = { theme, redactAccount, includeCost, brandFooter: true };
+    const content = format === 'md' ? renderUsageReportMarkdown(reportData, opts) : renderUsageReportHtml(reportData, opts);
+    const day = new Date().toISOString().slice(0, 10);
+    return {
+      format,
+      fileName: `workdaddy-usage-report-${day}.${format}`,
+      contentType: format === 'md' ? 'text/markdown; charset=utf-8' : 'text/html; charset=utf-8',
+      content,
+    };
+  }
+
+  function lookupOfficialSessionTitle(sessionId) {
+    if (!sessionId || !PROFILE.sessionDb || !fs.existsSync(PROFILE.sessionDb)) return '';
+    let db;
+    try {
+      const { DatabaseSync } = require('node:sqlite');
+      db = new DatabaseSync(PROFILE.sessionDb, { readOnly: true });
+      db.exec('PRAGMA busy_timeout = 1500;');
+      const row = db.prepare('SELECT title, custom_title FROM sessions WHERE id = ? LIMIT 1').get(sessionId);
+      return row ? String(row.custom_title || row.title || '').trim() : '';
+    } catch (_) {
+      return '';
+    } finally {
+      try { db && db.close(); } catch (_) {}
+    }
+  }
+
+  function buildContentDisposition(fileName) {
+    const raw = String(fileName || 'workdaddy-export.html');
+    const asciiFallback = raw.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_').trim() || 'workdaddy-export';
+    const encoded = encodeURIComponent(raw).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+    return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+  }
+
+  function findSessionJsonlPath(sid) {
+    const projectsRoot = path.join(PROFILE.dataRoot || '', 'projects');
+    const stack = fs.existsSync(projectsRoot) ? [projectsRoot] : [];
+    const targetName = sid + '.jsonl';
+    while (stack.length) {
+      const dir = stack.pop();
+      let entries;
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { continue; }
+      for (const e of entries) {
+        if (e.isSymbolicLink && e.isSymbolicLink()) continue;
+        const full = path.join(dir, e.name);
+        if (e.isFile() && e.name === targetName) return full;
+        if (e.isDirectory() && e.name !== 'subagents') stack.push(full);
+      }
+    }
+    return '';
+  }
+
+  function parseSelectedTurnsParam(raw) {
+    if (raw === undefined || raw === null || raw === '' || raw === '*') return null;
+    if (Array.isArray(raw)) {
+      return raw.map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0);
+    }
+    if (typeof raw === 'string') {
+      return raw.split(',').map((s) => Number(s.trim())).filter((n) => Number.isFinite(n) && n > 0);
+    }
+    return null;
+  }
+
+  function buildSessionDocResult(params) {
+    const sid = String(params.session || '').trim();
+    if (!/^[a-zA-Z0-9_-]{4,120}$/.test(sid)) return { error: '无效的会话 ID', status: 400 };
+    const format = ['html', 'pdf', 'docx', 'md', 'json'].includes(params.format) ? params.format : 'html';
+    const isPrintFmt = format === 'pdf' || format === 'docx';
+    const rawTpl = params.template || 'matcha-print';
+    const template = isPrintFmt
+      ? (['clean-print', 'matcha-print', 'academic'].includes(rawTpl) ? rawTpl : 'matcha-print')
+      : getTemplateMeta(rawTpl).id;
+    const opts = {
+      template,
+      redact: params.redact !== '0' && params.redact !== false,
+      maskPaths: params.maskPaths !== '0' && params.maskPaths !== false,
+      includeThinking: params.includeThinking !== '0' && params.includeThinking !== false,
+      includeTools: params.includeTools !== '0' && params.includeTools !== false,
+      brandPromo: params.brandPromo !== '0' && params.brandPromo !== false,
+    };
+    const jsonlPath = findSessionJsonlPath(sid);
+    if (!jsonlPath) return { error: '未找到对应会话 JSONL 文件', status: 404 };
+    const officialTitle = String(params.title || '').trim() || lookupOfficialSessionTitle(sid);
+    const fullParsed = parseWorkBuddyTranscript(jsonlPath, officialTitle ? { title: officialTitle } : {});
+    if (!fullParsed.sessionId) fullParsed.sessionId = sid;
+    const selectedTurns = parseSelectedTurnsParam(params.selectedTurns);
+    const parsed = selectedTurns !== null ? filterParsedTurns(fullParsed, selectedTurns) : fullParsed;
+    if (selectedTurns !== null && (!Array.isArray(parsed.turns) || parsed.turns.length === 0)) {
+      return { error: '请至少选择一条对话再导出', status: 400 };
+    }
+    const rawTitle = opts.redact ? redactText(parsed.title || sid.slice(0, 12), { maskPaths: opts.maskPaths }).text : String(parsed.title || sid.slice(0, 12));
+    const titleSlug = rawTitle
+      .replace(/[<>:"/\\|?*\x00-\x1f\s]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 36) || sid.slice(0, 16);
+    const fileName = `workdaddy-${titleSlug}-${template}.${format}`;
+    if (format === 'docx') {
+      const buffer = buildSessionDocxBuffer(parsed, opts);
+      return { format, template, fileName, contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer, isBinary: true };
+    }
+    if (format === 'pdf') {
+      const html = exportSessionHtml(parsed, opts);
+      return { format, template, fileName, contentType: 'application/pdf', html, isPdf: true };
+    }
+    const content = format === 'md'
+      ? exportSessionMarkdown(parsed, opts)
+      : (format === 'json' ? exportSessionJson(parsed, opts) : exportSessionHtml(parsed, opts));
+    const contentType = format === 'md'
+      ? 'text/markdown; charset=utf-8'
+      : (format === 'json' ? 'application/json; charset=utf-8' : 'text/html; charset=utf-8');
+    return { format, template, fileName, contentType, content };
+  }
+
+  if (req.method === 'GET' && p === '/api/usage/report') {
+    const out = buildUsageReportResult(Object.fromEntries(url.searchParams.entries()));
+    res.writeHead(200, { 'Content-Type': out.contentType, 'Content-Disposition': buildContentDisposition(out.fileName) });
+    return res.end(out.content);
+  }
+
+  if (req.method === 'POST' && p === '/api/usage/report/save') {
+    return readBody(req).then(async (body) => {
+      const params = body || {};
+      const out = buildUsageReportResult(params);
+      let targetPath = '';
+      if (params.askPath) {
+        targetPath = await pickSaveFilePath({ defaultName: out.fileName, format: out.format, title: '保存 WorkDaddy 用量战报' });
+        if (!targetPath) return json(res, 200, { ok: true, canceled: true });
+        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+        fs.writeFileSync(targetPath, out.content, 'utf8');
+      } else {
+        targetPath = saveExportedFile(out.fileName, out.content);
+      }
+      if (params.reveal !== false) revealExportedFile(targetPath);
+      return json(res, 200, { ok: true, file: targetPath, fileName: path.basename(targetPath), bytes: Buffer.byteLength(out.content, 'utf8') });
+    }).catch((error) => json(res, 500, { ok: false, error: (error && error.message) || '保存战报失败' }));
+  }
+
+  if (req.method === 'GET' && p === '/api/sessions/export-templates') {
+    return json(res, 200, {
+      ok: true,
+      templates: EXPORT_TEMPLATES,
+      printTemplates: PRINT_TEMPLATES,
+      docxTemplates: DOCX_TEMPLATES,
+      defaultTemplate: 'matcha-print',
+      defaultPrintTemplate: 'matcha-print',
+      pdfAvailable: !!findBrowserExecutable(),
+    });
+  }
+
+  if (req.method === 'GET' && p === '/api/sessions/export-turns') {
+    try {
+      const sid = String(url.searchParams.get('session') || '').trim();
+      if (!/^[a-zA-Z0-9_-]{4,120}$/.test(sid)) return json(res, 400, { ok: false, error: '无效的会话 ID' });
+      const jsonlPath = findSessionJsonlPath(sid);
+      if (!jsonlPath) return json(res, 404, { ok: false, error: '未找到对应会话 JSONL 文件' });
+      const officialTitle = String(url.searchParams.get('title') || '').trim() || lookupOfficialSessionTitle(sid);
+      const parsed = parseWorkBuddyTranscript(jsonlPath, officialTitle ? { title: officialTitle } : {});
+      return json(res, 200, {
+        ok: true,
+        sessionId: parsed.sessionId || sid,
+        title: parsed.title || sid.slice(0, 12),
+        totalTurns: Array.isArray(parsed.turns) ? parsed.turns.length : 0,
+        turns: summarizeParsedTurns(parsed),
+      });
+    } catch (error) {
+      return json(res, 500, { ok: false, error: (error && error.message) || '读取对话列表失败' });
+    }
+  }
+
+  if (req.method === 'GET' && p === '/api/sessions/export-doc') {
+    try {
+      const out = buildSessionDocResult(Object.fromEntries(url.searchParams.entries()));
+      if (out.error) return json(res, out.status || 400, { ok: false, error: out.error });
+      if (out.isBinary) {
+        res.writeHead(200, { 'Content-Type': out.contentType, 'Content-Disposition': buildContentDisposition(out.fileName) });
+        return res.end(out.buffer);
+      }
+      if (out.isPdf) {
+        return json(res, 400, { ok: false, error: 'PDF 导出请使用 POST /api/sessions/export-doc/save' });
+      }
+      res.writeHead(200, { 'Content-Type': out.contentType, 'Content-Disposition': buildContentDisposition(out.fileName) });
+      return res.end(out.content);
+    } catch (error) {
+      return json(res, 500, { ok: false, error: (error && error.message) || '导出文档失败' });
+    }
+  }
+
+  if (req.method === 'POST' && p === '/api/sessions/export-doc/save') {
+    return readBody(req).then(async (body) => {
+      const params = body || {};
+      const out = buildSessionDocResult(params);
+      if (out.error) return json(res, out.status || 400, { ok: false, error: out.error });
+      let targetPath = '';
+      if (params.askPath) {
+        targetPath = await pickSaveFilePath({ defaultName: out.fileName, format: out.format, title: 'WorkDaddy 快速导出 — 选择保存位置' });
+        if (!targetPath) return json(res, 200, { ok: true, canceled: true });
+        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+      } else {
+        const os = require('node:os');
+        const outDir = path.join(os.homedir(), 'Downloads', 'WorkDaddy');
+        fs.mkdirSync(outDir, { recursive: true });
+        targetPath = path.join(outDir, out.fileName.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_'));
+      }
+      let bytes = 0;
+      if (out.isPdf) {
+        const pdfRes = await renderHtmlToPdfFile(out.html, targetPath);
+        bytes = pdfRes.bytes;
+      } else if (out.isBinary) {
+        fs.writeFileSync(targetPath, out.buffer);
+        bytes = out.buffer.length;
+      } else {
+        fs.writeFileSync(targetPath, out.content, 'utf8');
+        bytes = Buffer.byteLength(out.content, 'utf8');
+      }
+      if (params.reveal !== false) revealExportedFile(targetPath);
+      return json(res, 200, { ok: true, file: targetPath, fileName: path.basename(targetPath), template: out.template, format: out.format, bytes });
+    }).catch((error) => json(res, 500, { ok: false, error: (error && error.message) || '导出会话文档失败' }));
+  }
+
+  if (req.method === 'GET' && p === '/api/sessions/storage-audit') {
+    const hugeMb = Math.max(1, Number(url.searchParams.get('hugeMb')) || 10);
+    const staleDays = Math.max(1, Number(url.searchParams.get('staleDays')) || 30);
+    const limit = Math.max(5, Math.min(100, Number(url.searchParams.get('limit')) || 30));
+    try {
+      const audit = auditSessionStorage({
+        dataRoot: PROFILE.dataRoot,
+        dbPath: PROFILE.sessionDb,
+        hugeThresholdBytes: hugeMb * 1024 * 1024,
+        staleDays,
+        topLimit: limit,
+      });
+      return json(res, 200, audit);
+    } catch (error) {
+      return json(res, 500, { ok: false, error: (error && error.message) || '存储体检失败' });
+    }
   }
 
   if (req.method === 'GET' && p === '/api/usage/requests') {

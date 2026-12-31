@@ -1,6 +1,6 @@
 # Local react-hot-toast runtime
 
-WorkDaddy bundles react-hot-toast 2.6.0, React / React DOM 18.3.1 and goober 2.1.18 in `scripts/toast-runtime.js`. Runtime startup needs no npm install, CDN, or React object from WorkBuddy. Production dependencies and their MIT licenses are embedded in that generated file.
+WorkDaddy bundles react-hot-toast 2.6.1, React / React DOM 19.3.1 and goober 2.2.0 in `scripts/toast-runtime.js`. Runtime startup needs no npm install, CDN, or React object from WorkBuddy. Production dependencies and their MIT licenses are embedded in that generated file.
 
 To rebuild after editing this directory:
 

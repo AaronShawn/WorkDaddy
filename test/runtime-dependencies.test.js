@@ -101,3 +101,14 @@ test('WorkBuddy target configuration prefers explicit environment and fails clos
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test('shipped markdown bundle and lockfile match declared dependency versions', () => {
+  const markdownPkg = JSON.parse(fs.readFileSync(path.join(root, 'tools/markdown-preview/package.json'), 'utf8'));
+  const markdownLock = JSON.parse(fs.readFileSync(path.join(root, 'tools/markdown-preview/package-lock.json'), 'utf8'));
+  assert.deepEqual(markdownLock.packages[''].dependencies, markdownPkg.dependencies);
+  assert.deepEqual(markdownLock.packages[''].devDependencies, markdownPkg.devDependencies);
+  assert.equal(markdownLock.packages['node_modules/jsdom'].version, markdownPkg.devDependencies.jsdom);
+  assert.equal(markdownLock.packages['node_modules/parse5'].version, '8.1.1');
+  const markdownBundle = fs.readFileSync(path.join(scriptsDir, 'markdown-preview.js'), 'utf8');
+  assert.ok(markdownBundle.includes(`marked ${markdownPkg.dependencies.marked} / DOMPurify ${markdownPkg.dependencies.dompurify}`));
+});

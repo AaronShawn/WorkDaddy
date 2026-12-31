@@ -824,8 +824,8 @@ test('Windows release packages bundle a pinned Node runtime and build a user-lev
   const iss = fs.readFileSync(path.join(repoRoot, 'scripts', 'win', 'workdaddy.iss'), 'utf8');
   const workflow = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'build.yml'), 'utf8');
   const launcher = read('launcher.cmd');
-  assert.match(build, /NODE_VERSION=.*22\.23\.1/);
-  assert.match(build, /NODE_SHA256=.*7df0bc9375723f4a86b3aa1b7cc73342423d9677a8df4538aca31a049e309c29/);
+  assert.match(build, /NODE_VERSION=.*26\.15\.1/);
+  assert.match(build, /NODE_SHA256=.*d2547f11d5f9b9d227c73ae32ce7c47ea9acfdf1fe77421268909c5e0c37de1e/);
   assert.match(build, /runtime\/node\/node\.exe/);
   assert.match(build, /(?:python3|PYTHON_BIN).*NODE_ARCHIVE_PATH/);
   assert.match(build, /CRLF/);

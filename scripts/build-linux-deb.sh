@@ -10,12 +10,12 @@ DEB_ARCH="${WORKDADDY_BUILD_ARCH:-amd64}"
 case "$DEB_ARCH" in
   amd64)
     NODE_ARCH=x64
-    NODE_SHA256=9749e988f437343b7fa832c69ded82a312e41a03116d766797ac14f6f9eee578
+    NODE_SHA256=382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae
     ELF_MACHINE_HEX=3e00
     ;;
   arm64)
     NODE_ARCH=arm64
-    NODE_SHA256=0294e8b915ab75f92c7513d2fcb830ae06e10684e6c603e99a87dbf8835389c1
+    NODE_SHA256=47740c479c839dec174bfffccda8207540211c4d33031759fa168472f2fa6420
     ELF_MACHINE_HEX=b700
     ;;
   *)
@@ -65,9 +65,9 @@ if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   exit 2
 fi
 
-NODE_ARCHIVE_NAME=node-v22.23.1-linux-$NODE_ARCH.tar.xz
-WS_ARCHIVE_NAME=ws-8.18.3.tgz
-WS_SHA256=424be604c8e7926fc29a1f067bf2dac256af3bcea62fe30395018bbaf8a9be2a
+NODE_ARCHIVE_NAME=node-v26.15.1-linux-$NODE_ARCH.tar.xz
+WS_ARCHIVE_NAME=ws-8.23.4.tgz
+WS_SHA256=59990f8b4b3109a7ad3ce00796bf5bfc59a87e2897e9d104b799e0517339ac76
 TEMP="$(mktemp -d)"
 trap 'rm -rf -- "$TEMP"' EXIT
 COMMON="$TEMP/common"
@@ -96,13 +96,13 @@ fetch_archive() {
 }
 
 fetch_archive "${WORKDADDY_NODE_ARCHIVE:-}" \
-  "https://nodejs.org/dist/v22.23.1/$NODE_ARCHIVE_NAME" "$NODE_SHA256" "$TEMP/$NODE_ARCHIVE_NAME"
+  "https://nodejs.org/dist/v26.15.1/$NODE_ARCHIVE_NAME" "$NODE_SHA256" "$TEMP/$NODE_ARCHIVE_NAME"
 fetch_archive "${WORKDADDY_WS_ARCHIVE:-}" \
   "https://registry.npmjs.org/ws/-/$WS_ARCHIVE_NAME" "$WS_SHA256" "$TEMP/$WS_ARCHIVE_NAME"
 mkdir -p "$TEMP/node"
 tar -xJf "$TEMP/$NODE_ARCHIVE_NAME" -C "$TEMP/node"
-cp "$TEMP/node/node-v22.23.1-linux-$NODE_ARCH/bin/node" "$COMMON_SCRIPTS/runtime/node/node"
-cp "$TEMP/node/node-v22.23.1-linux-$NODE_ARCH/LICENSE" "$COMMON_SCRIPTS/runtime/node/LICENSE"
+cp "$TEMP/node/node-v26.15.1-linux-$NODE_ARCH/bin/node" "$COMMON_SCRIPTS/runtime/node/node"
+cp "$TEMP/node/node-v26.15.1-linux-$NODE_ARCH/LICENSE" "$COMMON_SCRIPTS/runtime/node/LICENSE"
 chmod 755 "$COMMON_SCRIPTS/runtime/node/node"
 tar -xzf "$TEMP/$WS_ARCHIVE_NAME" -C "$COMMON_SCRIPTS/node_modules/ws" --strip-components=1
 

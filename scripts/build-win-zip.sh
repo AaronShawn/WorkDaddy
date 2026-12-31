@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # WorkDaddy Windows 安装/便携包 staging（在 macOS/Linux/Windows Git Bash 上运行）。
 # build-win-installer.ps1 使用 ZIP 编译 Setup.exe，成功后将 ZIP 发布为 Portable。
-# 可选：内置 node_modules/ws（面板 DevTools 代理依赖；无则代理功能降级，其余功能不受影响）
+# 内置固定版本 node_modules/ws（面板 DevTools 代理依赖；缺失或版本不符时刷新）
 set -euo pipefail
 
 # Git Bash on a clean Windows machine may expose a Microsoft Store python3
@@ -65,10 +65,10 @@ echo "==> 产物: ${OUT}"
 # 发行包必须自带固定 Node 运行时；不能把 WorkBuddy 的私有运行时目录当成用户环境依赖。
 # 版本、下载地址和校验值与 Dream Skin 的 Windows 打包策略一致，允许通过
 # WORKDADDY_NODE_ARCHIVE 指向预下载压缩包以支持离线/受限网络构建。
-NODE_VERSION="${WORKDADDY_NODE_VERSION:-22.23.1}"
+NODE_VERSION="${WORKDADDY_NODE_VERSION:-26.15.1}"
 NODE_ARCHIVE="node-v${NODE_VERSION}-win-x64.zip"
 NODE_URL="${WORKDADDY_NODE_URL:-https://npmmirror.com/mirrors/node/v${NODE_VERSION}/${NODE_ARCHIVE}}"
-NODE_SHA256="7df0bc9375723f4a86b3aa1b7cc73342423d9677a8df4538aca31a049e309c29"
+NODE_SHA256="d2547f11d5f9b9d227c73ae32ce7c47ea9acfdf1fe77421268909c5e0c37de1e"
 NODE_CACHE="${WORKDADDY_NODE_CACHE:-$DIR/release/.cache}"
 mkdir -p "$NODE_CACHE"
 
@@ -103,11 +103,13 @@ if [ "$NODE_ACTUAL_SHA256" != "$NODE_SHA256" ]; then
 fi
 echo "==> Node.js 运行时校验通过: ${NODE_ARCHIVE}"
 
-# 1) 内置 ws（面板 DevTools 代理需要）；已存在则跳过
-if [ ! -d scripts/node_modules/ws ]; then
-  echo "==> 生成 node_modules/ws（DevTools 代理依赖）"
+# 1) 内置 ws（面板 DevTools 代理需要）；固定版本，已有目录版本不一致时也刷新
+WS_VERSION="${WORKDADDY_WS_VERSION:-8.23.4}"
+INSTALLED_WS_VERSION="$("$PYTHON_BIN" -c "import json, pathlib, sys; p = pathlib.Path('scripts/node_modules/ws/package.json'); sys.stdout.write(json.loads(p.read_text(encoding='utf-8'))['version'])" 2>/dev/null || true)"
+if [ "$INSTALLED_WS_VERSION" != "$WS_VERSION" ]; then
+  echo "==> 生成 node_modules/ws@${WS_VERSION}（DevTools 代理依赖，当前: ${INSTALLED_WS_VERSION:-无}）"
   TMPNODE="$(mktemp -d)"
-  (cd "$TMPNODE" && npm init -y >/dev/null 2>&1 && npm install ws --no-audit --no-fund >/dev/null 2>&1)
+  (cd "$TMPNODE" && npm init -y >/dev/null 2>&1 && npm install "ws@${WS_VERSION}" --no-save --omit=optional --ignore-scripts --no-audit --no-fund >/dev/null 2>&1)
   mkdir -p scripts/node_modules
   rm -rf scripts/node_modules/ws
   mv "$TMPNODE/node_modules/ws" scripts/node_modules/ws

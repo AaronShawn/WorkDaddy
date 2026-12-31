@@ -57,6 +57,11 @@ test('Windows installer excludes the repair prompt from all release stages', () 
   const zipBuild = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'build-win-zip.sh'), 'utf8');
   const installerBuild = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'build-win-installer.ps1'), 'utf8');
   const iss = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'win', 'workdaddy.iss'), 'utf8');
+  assert.match(zipBuild, /WS_VERSION="\$\{WORKDADDY_WS_VERSION:-8\.23\.4\}"/);
+  assert.match(zipBuild, /INSTALLED_WS_VERSION/);
+  assert.match(zipBuild, /sys\.stdout\.write\(/);
+  assert.match(zipBuild, /npm install "ws@\$\{WS_VERSION\}" --no-save --omit=optional --ignore-scripts/);
+  assert.doesNotMatch(zipBuild, /npm install ws /);
   assert.doesNotMatch(zipBuild, /cp\s+.*安装失败自主解决提示词/);
   assert.doesNotMatch(installerBuild, /Test-Path[\s\S]{0,160}安装失败自主解决提示词/);
   assert.doesNotMatch(iss, /Source:.*安装失败自主解决提示词/);

@@ -44,4 +44,4 @@ function destroy() {
   if (reactRoot) { reactRoot.unmount(); reactRoot = null; }
   host?.remove(); host = null;
 }
-window.__wbsToastRuntime = { mount, show, dismiss, destroy, version: 'react-hot-toast@2.6.0' };
+window.__wbsToastRuntime = { mount, show, dismiss, destroy, version: __WBS_TOAST_RUNTIME_VERSION__ };

@@ -79,11 +79,12 @@ test('Linux release builds a versioned, self-contained Debian package without ro
   assert.match(source, /expected_machine = \{'amd64': 62, 'arm64': 183\}/);
   assert.match(source, /actual_machine = int\.from_bytes\(node\[18:20\], 'little'\)/);
   assert.match(source, /WORKDADDY_BUILD_ARCH/);
-  assert.match(source, /node-v22\.23\.1-linux-\$NODE_ARCH\.tar\.xz/);
-  assert.match(source, /amd64[\s\S]*x64[\s\S]*9749e988f437343b7fa832c69ded82a312e41a03116d766797ac14f6f9eee578/);
-  assert.match(source, /arm64[\s\S]*arm64[\s\S]*NODE_SHA256/);
-  assert.match(source, /ws-8\.18\.3\.tgz/);
-  assert.match(source, /424be604c8e7926fc29a1f067bf2dac256af3bcea62fe30395018bbaf8a9be2a/);
+  assert.match(source, /node-v26\.15\.1-linux-\$NODE_ARCH\.tar\.xz/);
+  assert.match(source, /amd64[\s\S]*x64[\s\S]*382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae/);
+  assert.match(source, /arm64[\s\S]*arm64[\s\S]*47740c479c839dec174bfffccda8207540211c4d33031759fa168472f2fa6420/);
+  assert.match(source, /https:\/\/nodejs\.org\/dist\/v26\.15\.1\/\$NODE_ARCHIVE_NAME/);
+  assert.match(source, /ws-8\.23\.4\.tgz/);
+  assert.match(source, /59990f8b4b3109a7ad3ce00796bf5bfc59a87e2897e9d104b799e0517339ac76/);
   assert.match(source, /scripts\/runtime\/node\/node/);
   assert.match(source, /node_modules\/ws/);
   assert.match(source, /scripts\/builtin/);

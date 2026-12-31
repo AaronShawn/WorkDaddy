@@ -38,6 +38,12 @@ test('workflows avoid deprecated Node 20 action majors', () => {
   }
 });
 
+test('CI tests and lints on the bundled Node runtime version', () => {
+  for (const name of ['build.yml', 'lint.yml']) {
+    assert.match(workflow(name), /node-version: "26\.15\.1"/);
+  }
+});
+
 test('lint workflow runs the repository static checks', () => {
   const lint = workflow('lint.yml');
   assert.match(lint, /scripts\/ci-lint\.sh/);

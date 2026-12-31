@@ -7,11 +7,11 @@
     "test": "node --test test.mjs"
   },
   "dependencies": {
-    "dompurify": "3.5.0",
-    "marked": "18.0.14"
+    "dompurify": "3.5.3",
+    "marked": "18.4.5"
   },
   "devDependencies": {
-    "esbuild": "0.25.12",
-    "jsdom": "26.1.0"
+    "esbuild": "0.28.2",
+    "jsdom": "31.3.0"
   }
 }

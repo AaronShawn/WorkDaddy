@@ -24,7 +24,15 @@ test('toast delivery errors fail automation instead of silently succeeding', asy
   await assert.rejects(executeTask(task([{op:'notify.toast',message:'hello'}]),{}),/通知/);
 });
 test('local official library, shadow styles and viewport host are included in injection and packaging', () => {
-  assert.match(source('scripts/toast-runtime.js'),/react-hot-toast.*2\.6\.0/);
+  const pkg = JSON.parse(source('tools/toast-runtime/package.json'));
+  const lock = JSON.parse(source('tools/toast-runtime/package-lock.json'));
+  assert.deepEqual(lock.packages[''].dependencies, pkg.dependencies);
+  assert.deepEqual(lock.packages[''].devDependencies, pkg.devDependencies);
+  const bundle = source('scripts/toast-runtime.js');
+  assert.match(bundle, new RegExp(`React ${pkg.dependencies.react.replaceAll('.', '\\.')}`));
+  assert.match(bundle, new RegExp(`react-hot-toast ${pkg.dependencies['react-hot-toast'].replaceAll('.', '\\.')}`));
+  assert.match(bundle, new RegExp(`goober ${pkg.dependencies.goober.replaceAll('.', '\\.')}`));
+  assert.ok(bundle.includes(`react-hot-toast@${pkg.dependencies['react-hot-toast']}`));
   assert.match(source('tools/toast-runtime/entry.jsx'),/position="bottom-center"/);
   assert.match(source('tools/toast-runtime/entry.jsx'),/attachShadow/);
   assert.match(source('tools/toast-runtime/goober-scoped.js'),/target: styleTarget/);

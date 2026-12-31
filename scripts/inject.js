@@ -8569,6 +8569,20 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       toast(enabled ? '低负载模式已开启' : '低负载模式已关闭', false, root);
     }
     applyLowLoad(lowLoadEnabled());
+    var SHOW_PERF_MONITOR_KEY = 'workdaddy.show-perf-monitor.' + PROFILE_ID;
+    function showPerfMonitorEnabled() { try { return localStorage.getItem(SHOW_PERF_MONITOR_KEY) === '1'; } catch (_) { return false; } }
+    function applyShowPerfMonitor(enabled) {
+      try {
+        if (enabled) document.documentElement.setAttribute('data-wbs-show-perf-monitor', '1');
+        else document.documentElement.removeAttribute('data-wbs-show-perf-monitor');
+      } catch (_) {}
+    }
+    function setShowPerfMonitorEnabled(enabled) {
+      try { localStorage.setItem(SHOW_PERF_MONITOR_KEY, enabled ? '1' : '0'); } catch (_) {}
+      applyShowPerfMonitor(enabled);
+      toast(enabled ? '已显示官方性能监控浮窗' : '已隐藏官方性能监控浮窗', false, root);
+    }
+    applyShowPerfMonitor(showPerfMonitorEnabled());
     var fabAppearance = createFabAppearance({
       fab: fab, root: root, storage: localStorage, key: 'wbs-fab-style-' + PROFILE_ID,
       defaultStyle: CAPS.nativeComposer ? 'black' : CAPS.robotStyle,
@@ -14821,7 +14835,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '</div></div>' +
         '<div class="wbs-pcard wbs-fab-settings"><div class="wbs-pcard-title">低负载模式</div>' +
         '<div class="wbs-ask-row"><label class="wbs-ask-label" for="wbs-low-load">低负载模式<span class="wbs-ask-hint">关闭毛玻璃、动画与视频壁纸，降低后台刷新频率</span></label>' +
-        '<label class="wbs-switch"><input type="checkbox" id="wbs-low-load"><span class="wbs-switch-slider"></span></label></div></div>' +
+        '<label class="wbs-switch"><input type="checkbox" id="wbs-low-load"><span class="wbs-switch-slider"></span></label></div>' +
+        '<div class="wbs-ask-row"><label class="wbs-ask-label" for="wbs-show-perf-monitor">显示官方性能监控浮窗<span class="wbs-ask-hint">WorkBuddy 5.14+ 调试连接时会默认显示右上角 CPU/FPS 浮窗，默认关闭隐藏</span></label>' +
+        '<label class="wbs-switch"><input type="checkbox" id="wbs-show-perf-monitor"><span class="wbs-switch-slider"></span></label></div></div>' +
         (codeBuddyTheme ? '<div class="wbs-pcard" id="wbs-native-theme-card">' +
         '<div class="wbs-pcard-title">主题外观</div>' +
         '<div class="wbs-theme-seg" id="wbs-theme-seg" role="radiogroup" aria-label="主题外观">' +
@@ -15768,6 +15784,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (lowLoadSwitch) {
         lowLoadSwitch.checked = lowLoadEnabled();
         lowLoadSwitch.addEventListener('change', function () { setLowLoadEnabled(!!this.checked); });
+      }
+      var perfMonitorSwitch = themePane.querySelector('#wbs-show-perf-monitor');
+      if (perfMonitorSwitch) {
+        perfMonitorSwitch.checked = showPerfMonitorEnabled();
+        perfMonitorSwitch.addEventListener('change', function () { setShowPerfMonitorEnabled(!!this.checked); });
       }
       var schedToggle = themePane.querySelector('#wbs-theme-schedule-enabled');
       var schedFields = themePane.querySelector('#wbs-theme-schedule-fields');
@@ -23582,6 +23603,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-sess-auto-all.active .wbs-sess-auto-switch{background:var(--wb-button-primary-bg,#1f1f1f)}',
     '.wbs-sess-auto-all.active .wbs-sess-auto-switch span{transform:translateX(10px);background:var(--wb-button-primary-fg,#fff)}',
     '.wbs-low-load .wbs-panel,.wbs-low-load .wbs-modal,.wbs-low-load .wbs-login-modal,.wbs-low-load .wbs-password-modal{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}.wbs-low-load *{animation:none!important;transition:none!important;scroll-behavior:auto!important}.wbs-low-load .wbs-bg-video,.wbs-low-load .wbs-video-wallpaper{display:none!important}',
+    'html:not([data-wbs-show-perf-monitor="1"]) .workbuddy-performance-monitor,html:not([data-wbs-show-perf-monitor="1"]) [data-testid="performance-monitor"]{display:none!important}',
     '.wbs-sess-official-scope{display:inline-flex;align-items:center;gap:4px;height:30px}.wbs-sess-toolbar-row-actions .wbs-sess-official-scope{flex:0 0 auto;max-width:100%}.wbs-sess-official-scope[hidden]{display:none!important}.wbs-sess-official-scope .wbs-sess-scope-select{height:30px;padding:0 8px;font-size:11px;border-radius:8px}.wbs-sess-official-group{border:1px solid var(--wb-border-subtle,#e5e5e5);border-radius:10px;padding:9px 10px;margin-bottom:8px;background:var(--wb-bg-secondary,#fff)}.wbs-sess-official-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.wbs-sess-official-name{font-size:12px;font-weight:700;color:var(--wb-color-text-primary,#1f1f1f);overflow-wrap:anywhere}.wbs-sess-official-meta{margin-top:4px;font-size:11px;line-height:1.5;color:var(--wb-color-text-secondary,#666);overflow-wrap:anywhere}.wbs-sess-official-actions{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:6px}',
     '.wbs-sess-search-row{flex-wrap:nowrap}.wbs-sess-search-input{flex:1 1 150px;min-width:0;height:28px;box-sizing:border-box;padding:0 9px;border:1px solid var(--wb-border-subtle,#e5e5e5);border-radius:7px;background:var(--wb-bg-secondary,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;font-size:11px;outline:none}.wbs-sess-search-input:focus{border-color:var(--wb-accent-blue,#4f86ff)}.wbs-sess-search-result{cursor:default;align-items:flex-start}.wbs-sess-search-snippet{display:block;margin-top:3px;font-size:11px;line-height:1.45;color:var(--wb-color-text-secondary,#666);overflow-wrap:anywhere}.wbs-transfer-attachment-option{margin-bottom:8px}.wbs-account-pool-list{display:flex;flex-direction:column;gap:6px;max-height:270px;overflow:auto;margin:4px 0 10px}.wbs-account-pool-product{font-size:11px;font-weight:600;color:var(--wb-color-text-secondary,#666);margin-top:4px}.wbs-account-pool-empty{padding:14px 0;text-align:center;color:var(--wb-color-text-secondary,#666);font-size:12px}',
     '.wbs-sess-toolbar .wbs-sess-viewseg{flex:0 0 auto;height:30px;box-sizing:border-box;padding:2px;gap:1px}',

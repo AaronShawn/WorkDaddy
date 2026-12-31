@@ -41,6 +41,7 @@ while IFS= read -r f; do
   case "$f" in
     *.cmd)
       has_cr "$f" || fail "Windows 批处理不是 CRLF: $f"
+      node -e 'const b=require("fs").readFileSync(process.argv[1]);for(let i=0;i<b.length;i++)if(b[i]===10&&b[i-1]!==13)process.exit(1)' "$f" || fail "Windows 批处理包含裸 LF 换行（必须统一 CRLF）: $f"
       ;;
     *)
       if has_cr "$f"; then fail "文本文件包含 CR 行尾: $f"; fi

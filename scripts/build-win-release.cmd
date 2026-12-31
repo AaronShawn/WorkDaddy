@@ -1,6 +1,6 @@
 @echo off
-rem WorkDaddy Windows 双版本发布打包入口
-rem 双击运行会提示输入版本号；命令行可追加 -Version 1.1.1 等参数。
+rem WorkDaddy Windows release packaging entry point
+rem Interactive double-click prompts for a version; pass -Version x.y.z on the command line.
 setlocal
 chcp 65001 >nul 2>&1
 

@@ -1,12 +1,12 @@
 @echo off
 rem ============================================================
-rem  WorkDaddy Windows 卸载核心（由 Uninstall-WorkDaddy.cmd 或安装目录调用）
-rem  作用：停止并校验 WorkDaddy 后台生命周期 → 移除登录自启 → 删除桌面快捷方式
-rem        → 删除安装目录（默认保留 %APPDATA%\WorkDaddy 账号备份数据）
-rem  提示：卸载脚本必须与已安装目录同级运行（ps1 内部会校验），
-rem        因此请通过 zip 根目录的 Uninstall-WorkDaddy.cmd 或已安装目录的
-rem        scripts\uninstall-win.cmd 执行。
-rem  设计：仅用 %~dp0 绝对路径定位 uninstall-win.ps1，杜绝相对路径歧义。
+rem  WorkDaddy Windows uninstall core (called by Uninstall-WorkDaddy.cmd or from install folder)
+rem  Steps: stop and verify the WorkDaddy lifecycle, remove login startup and desktop shortcuts,
+rem        then remove install folder (keeps %APPDATA%\WorkDaddy account backup data by default).
+rem  Note: must run beside the installed folder (validated inside the ps1).
+rem        Run it via Uninstall-WorkDaddy.cmd at ZIP root or via the installed
+rem        scripts\uninstall-win.cmd.
+rem  Design: uses only %~dp0 absolute paths for uninstall-win.ps1, no relative path ambiguity.
 rem ============================================================
 setlocal
 chcp 65001 >nul 2>&1

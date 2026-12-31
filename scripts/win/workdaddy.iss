@@ -591,6 +591,7 @@ var
   DetectedPath: String;
   DetectedVersion: String;
   SavedClientType: String;
+  ClientPathParam: String;
   HasSavedClient: Boolean;
   HasOfficialClient: Boolean;
 begin
@@ -660,6 +661,13 @@ begin
   else
     ClientSourceLabel.Caption := '未自动找到客户端，请点击“浏览”选择。';
   ClientPage.Values[0] := DetectedPath;
+  // 支持无人值守预置客户端路径：Setup.exe /CLIENTPATH="C:\...\WorkBuddy.exe"
+  ClientPathParam := Trim(ExpandConstant('{param:CLIENTPATH|}'));
+  if ClientPathParam <> '' then
+  begin
+    ClientPage.Values[0] := ClientPathParam;
+    DetectedPath := ClientPathParam;
+  end;
   ClientPage.Edits[0].OnChange := @ClientPathChanged;
   UpdateClientDetails();
 end;
@@ -668,7 +676,8 @@ function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
   if CurPageID = ClientPage.ID then
-    Result := ValidateClientSelection(True);
+    // 静默安装时绝不弹模态 MsgBox（否则无人值守安装会挂起等点确定），失败由 Setup 非零码退出。
+    Result := ValidateClientSelection(not WizardSilent);
 end;
 
 function SaveSelectedClient(): Boolean;
@@ -741,6 +750,24 @@ begin
   end;
 end;
 
+function NormalizedAppGuid(): String;
+var
+  Raw: String;
+  Inner: String;
+  I: Integer;
+begin
+  // AppGuid 预置为 {{GUID} 形式供 [Setup] AppId 转义；Pascal 字符串不会折叠 {{，
+  // 必须剥掉所有花括号后补回单个 {}，否则会误写 {{GUID}_is1 注册表键、真卸载键仍指向 unins000.exe。
+  Raw := '{#AppGuid}';
+  Inner := '';
+  for I := 1 to Length(Raw) do
+  begin
+    if (Raw[I] <> '{') and (Raw[I] <> '}') then
+      Inner := Inner + Raw[I];
+  end;
+  Result := '{' + Inner + '}';
+end;
+
 procedure RenameUninstallerAndFixEntries();
 var
   OldPath, NewPath, OldDat, NewDat, UninstallKey: String;
@@ -754,12 +781,14 @@ begin
   if RenameFile(OldPath, NewPath) then
   begin
     // Inno 卸载器按自身 exe 文件名推导同名的 .dat（卸载配置/日志）；
-    // 只改 exe 不改 dat 会报“xxxx.dat 不存在，无法卸载”，必须一起改名。
+    // 覆盖重装时旧 .dat 可能已存在，必须先清掉再改，避免残留 unins000.dat 或新旧 dat 错配。
     OldDat := ExpandConstant('{app}\unins000.dat');
     NewDat := ChangeFileExt(NewPath, '.dat');
-    if FileExists(OldDat) and not FileExists(NewDat) then
+    if FileExists(NewDat) then
+      DeleteFile(NewDat);
+    if FileExists(OldDat) then
       RenameFile(OldDat, NewDat);
-    UninstallKey := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#AppGuid}_is1';
+    UninstallKey := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' + NormalizedAppGuid() + '_is1';
     // 同步“应用和功能”的卸载入口，避免指向已改名的旧路径。
     RegWriteStringValue(HKCU, UninstallKey, 'UninstallString', '"' + NewPath + '"');
     RegWriteStringValue(HKCU, UninstallKey, 'QuietUninstallString', '"' + NewPath + '" /SILENT');
@@ -875,7 +904,8 @@ begin
   begin
     if not RunNativeHelper('--check-workbuddy --binary "' + SelectedWorkBuddyPath + '"', ResultCode) then
     begin
-      MsgBox('无法启动 ' + ClientName + ' 进程检测。请检查安全软件是否拦截安装程序。', mbError, MB_OK);
+      if not WizardSilent then
+        MsgBox('无法启动 ' + ClientName + ' 进程检测。请检查安全软件是否拦截安装程序。', mbError, MB_OK);
       exit;
     end;
     if ResultCode = 0 then
@@ -885,14 +915,20 @@ begin
     end;
     if ResultCode <> 10 then
     begin
-      if ResultCode = 20 then
-        MsgBox('所选路径不适用于当前安装包。请重新选择 ' + ClientName + ' 的 ' + ExpectedClientExecutableName() + ' 主程序。', mbError, MB_OK)
-      else if ResultCode = 12 then
-        MsgBox('无法确认 ' + ClientName + ' 是否已退出（错误码 12）。检测到多个同名进程，或进程路径与刚才选择的客户端不一致。为避免误关其他客户端，安装已停止。请重启 Windows 后重新打开安装包，并在客户端选择页面确认 .exe 路径。', mbError, MB_OK)
-      else
-        MsgBox('无法确认 ' + ClientName + ' 是否已退出（错误码 ' + IntToStr(ResultCode) + '）。系统没有返回可靠的进程信息，安装已停止。请重启 Windows，暂时退出安全软件的拦截功能后，再直接双击安装包重试。', mbError, MB_OK);
+      if not WizardSilent then
+      begin
+        if ResultCode = 20 then
+          MsgBox('所选路径不适用于当前安装包。请重新选择 ' + ClientName + ' 的 ' + ExpectedClientExecutableName() + ' 主程序。', mbError, MB_OK)
+        else if ResultCode = 12 then
+          MsgBox('无法确认 ' + ClientName + ' 是否已退出（错误码 12）。检测到多个同名进程，或进程路径与刚才选择的客户端不一致。为避免误关其他客户端，安装已停止。请重启 Windows 后重新打开安装包，并在客户端选择页面确认 .exe 路径。', mbError, MB_OK)
+        else
+          MsgBox('无法确认 ' + ClientName + ' 是否已退出（错误码 ' + IntToStr(ResultCode) + '）。系统没有返回可靠的进程信息，安装已停止。请重启 Windows，暂时退出安全软件的拦截功能后，再直接双击安装包重试。', mbError, MB_OK);
+      end;
       exit;
     end;
+    if WizardSilent then
+      // 静默安装不显示交互式结束进程确认框，交给 PrepareToInstall 返回错误并失败退出。
+      exit;
     Choice := ShowWorkBuddyCloseDialog();
     if Choice = mrCancel then
       exit;
@@ -900,17 +936,21 @@ begin
     begin
       if not RunNativeHelper('--terminate-workbuddy --binary "' + SelectedWorkBuddyPath + '" --app-dir "' + ExpandConstant('{app}') + '"', ResultCode) then
       begin
-        MsgBox('无法启动 ' + ClientName + ' 结束进程操作。请检查安全软件是否拦截安装程序。', mbError, MB_OK);
+        if not WizardSilent then
+          MsgBox('无法启动 ' + ClientName + ' 结束进程操作。请检查安全软件是否拦截安装程序。', mbError, MB_OK);
         exit;
       end;
       if ResultCode <> 0 then
       begin
-        if ResultCode = 11 then
-          MsgBox('无法安全结束当前 ' + ClientName + ' 进程（错误码 11）。普通安装器不会跨权限强行结束进程。请点击“取消”，打开任务管理器（Ctrl+Shift+Esc），结束你刚才选择的 ' + ClientName + '；如果它是用“以管理员身份运行”启动的，请先用相同方式退出。然后直接双击安装包，再点击“重新检测”。', mbError, MB_OK)
-        else if ResultCode = 12 then
-          MsgBox('无法安全结束当前 ' + ClientName + ' 进程（错误码 12）。检测到多个同名进程或安装路径不一致，为避免误关其他客户端，安装已停止。请重启 Windows 后重新选择正确的 ' + ClientName + ' .exe，再次安装。', mbError, MB_OK)
-        else
-          MsgBox('无法安全结束当前 ' + ClientName + ' 进程（错误码 ' + IntToStr(ResultCode) + '）。请重启 Windows，确认没有 ' + ClientName + ' 窗口或后台进程后，再直接双击安装包重试。', mbError, MB_OK);
+        if not WizardSilent then
+        begin
+          if ResultCode = 11 then
+            MsgBox('无法安全结束当前 ' + ClientName + ' 进程（错误码 11）。普通安装器不会跨权限强行结束进程。请点击“取消”，打开任务管理器（Ctrl+Shift+Esc），结束你刚才选择的 ' + ClientName + '；如果它是用“以管理员身份运行”启动的，请先用相同方式退出。然后直接双击安装包，再点击“重新检测”。', mbError, MB_OK)
+          else if ResultCode = 12 then
+            MsgBox('无法安全结束当前 ' + ClientName + ' 进程（错误码 12）。检测到多个同名进程或安装路径不一致，为避免误关其他客户端，安装已停止。请重启 Windows 后重新选择正确的 ' + ClientName + ' .exe，再次安装。', mbError, MB_OK)
+          else
+            MsgBox('无法安全结束当前 ' + ClientName + ' 进程（错误码 ' + IntToStr(ResultCode) + '）。请重启 Windows，确认没有 ' + ClientName + ' 窗口或后台进程后，再直接双击安装包重试。', mbError, MB_OK);
+        end;
       end;
     end;
   end;

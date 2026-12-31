@@ -1,6 +1,6 @@
 @echo off
-rem WorkDaddy Windows 安装核心（由 Install-WorkDaddy.cmd 或安装目录调用）
-rem 仅用 %~dp0 绝对路径定位 install-win.ps1，杜绝 scripts\scripts 嵌套导致的相对路径歧义
+rem WorkDaddy Windows install core (called by Install-WorkDaddy.cmd or from install folder)
+rem Uses %~dp0 absolute path only to locate install-win.ps1, avoiding nested scripts\ ambiguity.
 setlocal
 chcp 65001 >nul 2>&1
 

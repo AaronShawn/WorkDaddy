@@ -1,7 +1,7 @@
 @echo off
 rem ============================================================
-rem  WorkDaddy 便携版入口（zip 解压后双击运行）。
-rem  与 Setup.exe 安装版使用相同的原生启动器和权限边界。
+rem  WorkDaddy portable entry point (double-click after extracting the ZIP).
+rem  Uses the same native launcher and privilege boundary as the Setup.exe edition.
 rem ============================================================
 setlocal
 chcp 65001 >nul 2>&1

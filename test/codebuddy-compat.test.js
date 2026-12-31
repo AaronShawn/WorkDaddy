@@ -214,3 +214,40 @@ test('CN streak refresh uses the same capability as the account growth panel', a
   const result=await handle({method:'POST'},'/api/growth/streak',{},async()=>({uid:'fixture'}),PROFILES['codebuddy-cn'],{existsSync:()=>true},()=>'/fixture',{get:async()=>({days:2})},(_,status,body)=>({status,body}));
   assert.equal(result.status,200);assert.equal(result.body.activityStreak.days,2);
 });
+
+test('native panel mount restores disconnected panel before connected persistent overlays', () => {
+  const match = inject.match(/function preserveNativePanelMount\(doc, root, Observer\) \{[\s\S]*?\n\}/);
+  const preserve = vm.runInNewContext('(' + match[0] + ')');
+  const observers = [];
+  class Observer { constructor(fn) { this.fn = fn; observers.push(this); } observe() {} disconnect() {} }
+  function makeBody() {
+    return {
+      children: [],
+      appendChild(n) {
+        this.children = this.children.filter(x => x !== n);
+        this.children.push(n); n.isConnected = true; n.parentNode = this; return n;
+      },
+      insertBefore(n, ref) {
+        this.children = this.children.filter(x => x !== n);
+        const idx = this.children.indexOf(ref);
+        this.children.splice(idx < 0 ? this.children.length : idx, 0, n);
+        n.isConnected = true; n.parentNode = this; return n;
+      },
+    };
+  }
+  const body = makeBody();
+  const doc = { body, documentElement: {} };
+  const root = { isConnected: true }, pop = { isConnected: false }, status = { isConnected: false };
+  const dispose = preserve(doc, root, Observer);
+  body.appendChild(root);
+  dispose.keep(pop);
+  dispose.keep(status);
+  body.appendChild(pop);
+  // Simulate host re-render detaching root while popovers stay connected:
+  // naive appendChild would move root after pop (same max z-index => panel covers popover).
+  root.isConnected = false;
+  observers[0].fn();
+  assert.equal(body.children.indexOf(root) < body.children.indexOf(pop), true, 'restored root must stay before overlays');
+  assert.equal(pop.isConnected, true);
+  dispose();
+});

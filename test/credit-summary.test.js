@@ -79,7 +79,8 @@ test('summary scrollbars appear only while scrolling and reset on close or reinj
 });
 
 test('credit summary popover keeps an opaque themed surface in WorkDaddy Code light and dark modes', () => {
-  assert.match(source, /\.wbs-credit-summary-popover\{[^}]*background:var\(--wb-bg-popover,var\(--wb-bg-primary,#fff\)\)/);
+  assert.match(source, /\.wbs-credit-summary-popover\{[^}]*background:var\(--wb-bg-primary,#fff\)/);
+  assert.doesNotMatch(source, /\.wbs-credit-summary-popover\{[^}]*background:var\(--wb-bg-popover/);
   assert.match(source, /\.wbs-credit-summary-popover\{[^}]*color:var\(--wb-color-text-primary,#1f1f1f\)/);
   assert.match(source, /\.wbs-credit-summary-popover\{[^}]*border:1px solid var\(--wb-border-default,#e5e5e5\)/);
   assert.match(source, /\.wbs-credit-summary-popover\[data-wbs-profile\^="codebuddy-"\][^']*--wb-bg-popover:#fff/);
@@ -114,4 +115,37 @@ test('credit summary new copy ships with English translations', () => {
     assert.ok(dict.includes("'" + key + "': '"), 'missing translation: ' + key);
   }
   assert.match(dict, /'占 \{n\}%': 'Share \{n\}%'/);
+});
+
+test('credit summary popover stays on solid opaque theme surface across light, dark and glass themes', () => {
+  assert.match(source, /html\.cb-dark \.wbs-credit-summary-popover,html\[data-theme="dark"\] \.wbs-credit-summary-popover,body\[data-vscode-theme-name\*="night" i\] \.wbs-credit-summary-popover\{background:var\(--wb-bg-primary,#131316\)/);
+  assert.match(source, /html\[data-wbs-theme-id="nebula"\] \.wbs-credit-summary-popover\{background:var\(--wb-bg-primary,#131316\) !important;color:var\(--wb-color-text-primary,#e6e6e9\) !important/);
+  assert.doesNotMatch(source, /:is\(\.wbs-status-popover,\.wbs-credit-summary-popover,\.wbs-modal\)\{background/);
+});
+
+test('credit summary placement stays inside viewport and flips above anchor when bottom space is tight', () => {
+  const ctx = {};
+  vm.runInNewContext(source.slice(source.indexOf('  function computeCreditSummaryPlacement('), source.indexOf('  function checkinHtml(')), ctx);
+  // plenty of space below: anchors under button (bottom + 6), clamped left/right
+  const below = ctx.computeCreditSummaryPlacement({ left: 260, right: 300, top: 100, bottom: 130 }, 348, 300, 680, 800);
+  assert.equal(below.left, 260);
+  assert.equal(below.top, 136);
+  assert.ok(below.maxHeight >= 300);
+  assert.ok(below.left + 348 <= 680 - 8);
+  // near right edge: left clamped inside viewport
+  const rightEdge = ctx.computeCreditSummaryPlacement({ left: 600, right: 640, top: 100, bottom: 130 }, 348, 300, 680, 800);
+  assert.equal(rightEdge.left, 680 - 348 - 8);
+  // near bottom of window: flips above the button, fully inside viewport
+  const flipUp = ctx.computeCreditSummaryPlacement({ left: 40, right: 80, top: 700, bottom: 730 }, 348, 280, 680, 760);
+  assert.ok(flipUp.top + Math.min(280, flipUp.maxHeight) <= 700 - 6);
+  assert.ok(flipUp.top >= 8 && flipUp.maxHeight >= 80);
+  // short window: never pushes top below 8 or maxHeight below 80
+  const tiny = ctx.computeCreditSummaryPlacement({ left: 0, right: 20, top: 150, bottom: 180 }, 348, 400, 360, 200);
+  assert.ok(tiny.left >= 8);
+  assert.ok(tiny.maxHeight >= 80);
+});
+
+test('credit summary show path moves popover to end of body so panel siblings never paint over it', () => {
+  const block = source.slice(source.indexOf('    function setupCreditSummary()'), source.indexOf('    var OFFICIAL_GROWTH_TARGET = '));
+  assert.match(block, /if \(document\.body && popup\.parentNode === document\.body && document\.body\.lastElementChild !== popup\) document\.body\.appendChild\(popup\);/);
 });

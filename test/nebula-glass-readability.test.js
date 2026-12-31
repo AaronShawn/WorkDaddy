@@ -101,7 +101,7 @@ test('WorkDaddy usage popover and quota cards consume the shared glass tokens', 
 test('WorkDaddy panel and popover surfaces follow the dark glass theme', () => {
   expectAll(inject, [
     /html\[data-wbs-theme-id="nebula"\] \.wbs-panel\{background:color-mix\(in srgb,#0a0a0a 60%,transparent\) !important/,
-    /html\[data-wbs-theme-id="nebula"\] :is\(\.wbs-status-popover,\.wbs-credit-summary-popover,\.wbs-modal\)\{background:var\(--wbs-glass-popover,/,
+    /html\[data-wbs-theme-id="nebula"\] :is\(\.wbs-status-popover,\.wbs-modal\)\{background:var\(--wbs-glass-popover,/,
     /html\[data-wbs-theme-id="nebula"\] \.wbs-pcard\{background:color-mix\(in srgb,#0a0a0a 18%,transparent\) !important;backdrop-filter:none !important/,
   ], 'panel surfaces');
 });
@@ -151,7 +151,7 @@ test('nebula glass covers upload zones and popovers with rounded corners', () =>
   expectAll(inject, [
     /html\[data-wbs-theme-id="nebula"\] :is\(\.wbs-bg-upload,\.wbs-video-upload,\.wbs-wp-thumb,\.wbs-telemetry-tooltip\)\{background-color:var\(--wbs-glass-card,/,
     /html\[data-wbs-theme-id="nebula"\] \.wbs-session-usage-popover\{background-color:color-mix\(in srgb,#0a0a0a 72%,transparent\) !important/,
-    /html\[data-wbs-theme-id="nebula"\] :is\(\.wbs-status-popover,\.wbs-credit-summary-popover,\.wbs-modal\)\{background-color:var\(--wbs-glass-popover,/,
+    /html\[data-wbs-theme-id="nebula"\] :is\(\.wbs-status-popover,\.wbs-modal\)\{background-color:var\(--wbs-glass-popover,/,
     /html\[data-wbs-theme-id="nebula"\] :is\(\.wbs-wp-thumb,\.wbs-bg-upload,\.wbs-video-upload\)\{border-radius:12px !important;overflow:hidden\}/,
   ], 'upload and popover corners');
 });

@@ -5516,13 +5516,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var showCtxCapsule = PROFILE_ID === 'workbuddy-cn' || PROFILE_ID === 'workbuddy-ai';
     var ctxCapsuleMac = typeof WBS_PLATFORM === 'string' && WBS_PLATFORM === 'darwin';
     var ctxCapsuleHtml = showCtxCapsule
-      ? '<button type="button" class="wbs-ctx-capsule' + (ctxCapsuleMac ? ' is-mac' : '') + '" id="wbs-ctx-capsule" title="点击打开 Token 与上下文统计" aria-label="上下文与累计 Token 用量">' +
+      ? '<div class="wbs-titlebar-pills' + (ctxCapsuleMac ? ' is-mac' : '') + '" id="wbs-titlebar-pills">' +
+        '<button type="button" class="wbs-quota-capsule" id="wbs-quota-capsule" hidden title="点击查看账号与额度详情" aria-label="模型免费额度与积分">' +
+        '<svg class="wbs-ctx-ring" viewBox="0 0 18 18" width="13" height="13" aria-hidden="true"><circle class="wbs-ctx-ring-bg" cx="9" cy="9" r="7"></circle><circle class="wbs-ctx-ring-fg wbs-quota-ring-fg" cx="9" cy="9" r="7" stroke-dasharray="43.98" stroke-dashoffset="43.98"></circle></svg>' +
+        '<span class="wbs-quota-cap-label" data-quota-label>额度</span>' +
+        '<span class="wbs-quota-cap-val" data-quota-val>—</span>' +
+        '</button>' +
+        '<button type="button" class="wbs-ctx-capsule" id="wbs-ctx-capsule" title="点击打开 Token 与上下文统计" aria-label="上下文与累计 Token 用量">' +
         '<svg class="wbs-ctx-ring" viewBox="0 0 18 18" width="14" height="14" aria-hidden="true"><circle class="wbs-ctx-ring-bg" cx="9" cy="9" r="7"></circle><circle class="wbs-ctx-ring-fg" cx="9" cy="9" r="7" stroke-dasharray="43.98" stroke-dashoffset="43.98"></circle></svg>' +
         '<span class="wbs-ctx-cap-pct" data-ctx-pct>—</span>' +
         '<span class="wbs-ctx-cap-sep">·</span>' +
         '<span class="wbs-ctx-cap-total" data-ctx-total>…</span>' +
         '<span class="wbs-ctx-cap-dot" data-ctx-dot hidden></span>' +
-        '</button>'
+        '</button></div>'
       : '';
     root.innerHTML = [
       ctxCapsuleHtml,
@@ -10972,14 +10978,43 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (typeof closeDailyProgressPopover === 'function') closeDailyProgressPopover();
       var existing = document.getElementById('wbs-token-stats-modal');
       if (existing) { if (existing.__wbsClose) existing.__wbsClose(); else existing.remove(); }
-      var startTab = initialTab === 'token' ? 'token' : 'credit';
+      var usagePrefsKey = 'wbs_usage_prefs_v1';
+      function loadUsagePrefs() {
+        var def = { defaultTab: 'credit', account: '', includeSubagents: true, heatView: 'day', heatPalette: 'theme', showCost: true, monthlyPlanCny: 0 };
+        try {
+          var raw = typeof localStorage !== 'undefined' ? localStorage.getItem(usagePrefsKey) : '';
+          if (raw) {
+            var p = JSON.parse(raw);
+            if (p && typeof p === 'object') {
+              if (p.defaultTab === 'token' || p.defaultTab === 'credit' || p.defaultTab === 'live') def.defaultTab = p.defaultTab;
+              if (typeof p.account === 'string') def.account = p.account;
+              if (typeof p.includeSubagents === 'boolean') def.includeSubagents = p.includeSubagents;
+              if (['day', 'week', 'month', 'year', 'cum'].indexOf(p.heatView) >= 0) def.heatView = p.heatView;
+              if (['theme', 'emerald', 'amber', 'violet', 'indigo'].indexOf(p.heatPalette) >= 0) def.heatPalette = p.heatPalette;
+              if (typeof p.showCost === 'boolean') def.showCost = p.showCost;
+              if (Number.isFinite(Number(p.monthlyPlanCny)) && Number(p.monthlyPlanCny) >= 0) def.monthlyPlanCny = Number(p.monthlyPlanCny);
+            }
+          }
+        } catch (_) {}
+        return def;
+      }
+      function saveUsagePrefs(patch) {
+        try {
+          var cur = loadUsagePrefs();
+          Object.keys(patch || {}).forEach(function (k) { cur[k] = patch[k]; });
+          if (typeof localStorage !== 'undefined') localStorage.setItem(usagePrefsKey, JSON.stringify(cur));
+        } catch (_) {}
+      }
+      var usagePrefs = loadUsagePrefs();
+      var startTab = (initialTab === 'token' || initialTab === 'credit') ? initialTab : (usagePrefs.defaultTab === 'token' ? 'token' : 'credit');
       var mask = document.createElement('div');
       mask.id = 'wbs-token-stats-modal';
       mask.className = 'wbs-modal-mask wbs-usage-modal-mask';
       mask.innerHTML = '<div class="wbs-modal wbs-token-stats-modal" role="dialog" aria-modal="true" aria-labelledby="wbs-token-stats-title">' +
         '<div class="wbs-usage-header"><div class="wbs-token-stats-head"><div class="wbs-modal-title" id="wbs-token-stats-title">用量统计</div>' +
         '<button class="wbs-icon-btn wbs-usage-refresh" type="button" data-usage-refresh title="刷新统计" aria-label="刷新统计">' + USAGE_REFRESH_ICON + '</button></div>' +
-        '<div class="wbs-usage-tabs"><button type="button"' + (startTab === 'credit' ? ' class="active"' : '') + ' data-usage-tab="credit">积分</button><button type="button"' + (startTab === 'token' ? ' class="active"' : '') + ' data-usage-tab="token">Token</button></div></div><div class="wbs-usage-scroll wbs-usage-dashboard">' +
+        '<div class="wbs-usage-tabs"><button type="button"' + (startTab === 'credit' ? ' class="active"' : '') + ' data-usage-tab="credit">积分</button><button type="button"' + (startTab === 'token' ? ' class="active"' : '') + ' data-usage-tab="token">Token</button>' +
+        '<button type="button" class="wbs-usage-set-default" data-usage-set-default title="下次打开用量统计时默认停留在此页签">' + (usagePrefs.defaultTab === startTab ? '已设为默认' : '设为默认') + '</button></div></div><div class="wbs-usage-scroll wbs-usage-dashboard">' +
         '<div data-usage-pane="token"' + (startTab === 'token' ? '' : ' hidden') + '>' +
         '<div class="wbs-ctx-overview" id="wbs-ctx-overview"></div>' +
         '<div class="wbs-ctx-legacy-title">近期明细（1–90 天，原统计口径）</div>' +
@@ -11169,6 +11204,25 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           creditQueryFailed(error.message || '查询失败，请重新选择时间重试');
         });
       }
+      function updateDefaultTabBtn() {
+        var defBtn = mask.querySelector('[data-usage-set-default]');
+        if (!defBtn) return;
+        var activeBtn = mask.querySelector('[data-usage-tab].active');
+        var cur = activeBtn ? activeBtn.getAttribute('data-usage-tab') : startTab;
+        var isDef = usagePrefs.defaultTab === cur;
+        defBtn.textContent = isDef ? '已设为默认' : '设为默认';
+        defBtn.classList.toggle('is-default', isDef);
+      }
+      var setDefBtn = mask.querySelector('[data-usage-set-default]');
+      if (setDefBtn) {
+        setDefBtn.addEventListener('click', function () {
+          var activeBtn = mask.querySelector('[data-usage-tab].active');
+          var cur = activeBtn ? activeBtn.getAttribute('data-usage-tab') : startTab;
+          usagePrefs.defaultTab = cur;
+          saveUsagePrefs({ defaultTab: cur });
+          updateDefaultTabBtn();
+        });
+      }
       mask.querySelectorAll('[data-usage-tab]').forEach(function (button) {
         button.addEventListener('click', function () {
           var tab = button.getAttribute('data-usage-tab');
@@ -11176,13 +11230,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           mask.querySelectorAll('[data-usage-tab]').forEach(function (b) { b.classList.toggle('active', b === button); });
           mask.querySelectorAll('[data-usage-pane]').forEach(function (pane) { pane.hidden = pane.getAttribute('data-usage-pane') !== tab; });
           mask.querySelector('.wbs-usage-scroll').scrollTop = 0;
+          updateDefaultTabBtn();
           if (tab === 'credit' && (changed || !creditLoaded)) loadCredits();
           if (tab === 'token') { loadCtxOverview(false); if (!hasStats && !tokenBusy) load(); }
         });
       });
       var ctxOverviewEl = mask.querySelector('#wbs-ctx-overview');
       var ctxReadSerial = 0;
-      var ctxState = { account: '', includeSubagents: true, view: 'day', loaded: false, summary: null, activity: null, breakdown: null };
+      var ctxState = { account: usagePrefs.account || '', includeSubagents: usagePrefs.includeSubagents !== false, view: usagePrefs.heatView || 'day', palette: usagePrefs.heatPalette || 'theme', selectedDay: '', dayDetail: null, dayDetailLoading: false, prefsOpen: false, loaded: false, summary: null, activity: null, breakdown: null };
       function fmtExact(n) { return Math.round(Number(n) || 0).toLocaleString('en-US'); }
       function fmtFirstDay(d) {
         if (!d || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return '暂无记录';
@@ -11261,11 +11316,20 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var startDow = (startDate.getDay() + 6) % 7;
         startDate.setDate(startDate.getDate() - startDow);
         var maxV = 0;
+        var rangeTotal = 0;
+        var rangeActive = 0;
+        var peakDay = '';
+        var peakVal = 0;
         var scanCursor = new Date(startDate.getTime());
         while (scanCursor <= endDate) {
           if (scanCursor <= now) {
             var sk = scanCursor.getFullYear() + '-' + String(scanCursor.getMonth() + 1).padStart(2, '0') + '-' + String(scanCursor.getDate()).padStart(2, '0');
-            if (byDay[sk] && byDay[sk].total > maxV) maxV = byDay[sk].total;
+            if (byDay[sk] && byDay[sk].total > 0) {
+              rangeTotal += byDay[sk].total;
+              rangeActive++;
+              if (byDay[sk].total > maxV) maxV = byDay[sk].total;
+              if (byDay[sk].total > peakVal) { peakVal = byDay[sk].total; peakDay = sk; }
+            }
           }
           scanCursor.setDate(scanCursor.getDate() + 1);
         }
@@ -11286,12 +11350,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             var rec = inRange ? byDay[key] : null;
             var val = rec ? rec.total : 0;
             var lvl = inRange ? heatLevel(val, maxV) : -1;
+            var isSel = inRange && ctxState.selectedDay === key;
             var tip = inRange
               ? (rec
-                ? key + '\n总量：' + formatTokenCount(rec.total) + ' (' + fmtExact(rec.total) + ')\n未缓存输入：' + formatTokenCount(rec.uncachedInput) + ' · 缓存读取：' + formatTokenCount(rec.cacheRead) + '\n输出：' + formatTokenCount(rec.output) + ' · 命中率：' + rec.hitRate + '% · ' + rec.calls + ' 次调用'
+                ? key + '\n总量：' + formatTokenCount(rec.total) + ' (' + fmtExact(rec.total) + ')\n未缓存输入：' + formatTokenCount(rec.uncachedInput) + ' · 缓存读取：' + formatTokenCount(rec.cacheRead) + '\n输出：' + formatTokenCount(rec.output) + ' · 命中率：' + rec.hitRate + '% · ' + rec.calls + ' 次调用\n点击查看当日模型拆解'
                 : key + '：无记录')
               : '';
-            cells.push('<span class="wbs-ctx-cell lvl-' + (lvl < 0 ? 'off' : lvl) + '" data-day="' + escAttr(key) + '"' + (tip ? ' title="' + escAttr(tip) + '"' : '') + '></span>');
+            cells.push('<span class="wbs-ctx-cell lvl-' + (lvl < 0 ? 'off' : lvl) + (isSel ? ' is-selected' : '') + '" data-day="' + escAttr(key) + '"' + (tip ? ' title="' + escAttr(tip) + '"' : '') + '></span>');
             cursor.setDate(cursor.getDate() + 1);
           }
           cols.push('<div class="wbs-ctx-week">' + cells.join('') + '</div>');
@@ -11301,9 +11366,37 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var labelsHtml = monthLabels.map(function (ml) {
           return '<span style="grid-column:' + (ml.week + 1) + '">' + esc(ml.label) + '</span>';
         }).join('');
+        var t1 = maxV > 0 ? formatTokenCount(maxV * 0.18) : '0';
+        var t2 = maxV > 0 ? formatTokenCount(maxV * 0.42) : '0';
+        var t3 = maxV > 0 ? formatTokenCount(maxV * 0.72) : '0';
+        var t4 = maxV > 0 ? formatTokenCount(maxV) : '0';
+        var rangeSummaryHtml = '<div class="wbs-ctx-heat-summary">' +
+          '<div><span>区间合计</span><strong>' + esc(formatTokenCount(rangeTotal)) + '</strong></div>' +
+          '<div><span>活跃天数</span><strong>' + rangeActive + ' 天</strong></div>' +
+          '<div><span>活跃日均</span><strong>' + esc(rangeActive ? formatTokenCount(rangeTotal / rangeActive) : '0') + '</strong></div>' +
+          '<div><span>峰值日</span><strong>' + (peakDay ? esc(peakDay.slice(5) + ' · ' + formatTokenCount(peakVal)) : '—') + '</strong></div>' +
+          '</div>';
+        var dayDetailHtml = '';
+        if (ctxState.selectedDay) {
+          if (ctxState.dayDetailLoading) {
+            dayDetailHtml = '<div class="wbs-ctx-day-drawer"><div class="wbs-ctx-day-head"><strong>' + esc(ctxState.selectedDay) + ' 模型拆解</strong><button type="button" data-ctx-day-close>收起</button></div><div class="wbs-ctx-sub">正在读取当日明细…</div></div>';
+          } else if (ctxState.dayDetail && ctxState.dayDetail.day === ctxState.selectedDay) {
+            var dd = ctxState.dayDetail;
+            var dModels = dd.models || [];
+            dayDetailHtml = '<div class="wbs-ctx-day-drawer"><div class="wbs-ctx-day-head"><strong>' + esc(dd.day) + ' · ' + esc(formatTokenCount(dd.totals ? dd.totals.total : 0)) + ' (' + (dd.totals ? dd.totals.calls : 0) + ' 次)</strong><button type="button" data-ctx-day-close>收起</button></div>' +
+              (dModels.length
+                ? '<div class="wbs-ctx-model-list">' + dModels.map(function (m) {
+                    var mpct = dd.totals && dd.totals.total > 0 ? Math.round((m.total / dd.totals.total) * 1000) / 10 : 0;
+                    return '<div class="wbs-ctx-model-row"><span title="' + escAttr(m.model) + '">' + esc(m.model) + '</span><b>' + esc(formatTokenCount(m.total)) + '</b><em>' + mpct + '%</em><em>' + m.calls + '次</em><em>命中' + m.hitRate + '%</em></div>';
+                  }).join('') + '</div>'
+                : '<div class="wbs-ctx-sub">当日无调用记录</div>') + '</div>';
+          }
+        }
         return '<div class="wbs-ctx-heat-scroll"><div class="wbs-ctx-heat-months" style="grid-template-columns:repeat(' + weekIdx + ',12px)">' + labelsHtml + '</div>' +
           '<div class="wbs-ctx-heat-grid">' + cols.join('') + '</div></div>' +
-          '<div class="wbs-ctx-heat-foot"><span>悬浮格子查看当日详细 Token 构成</span><span class="wbs-ctx-legend">少 <i class="lvl-0"></i><i class="lvl-1"></i><i class="lvl-2"></i><i class="lvl-3"></i><i class="lvl-4"></i> 多</span></div>';
+          rangeSummaryHtml +
+          '<div class="wbs-ctx-heat-foot"><span>点击格子查看当日模型拆解</span><span class="wbs-ctx-legend">少 <i class="lvl-0" title="0"></i><i class="lvl-1" title="1 ~ ' + escAttr(t1) + '"></i><i class="lvl-2" title="' + escAttr(t1) + ' ~ ' + escAttr(t2) + '"></i><i class="lvl-3" title="' + escAttr(t2) + ' ~ ' + escAttr(t3) + '"></i><i class="lvl-4" title="≥ ' + escAttr(t3) + '（峰值 ' + escAttr(t4) + '）"></i> 多 <small class="wbs-ctx-thresholds">' + esc(t1 + ' / ' + t2 + ' / ' + t3) + '</small></span></div>' +
+          dayDetailHtml;
       }
       function renderCtxOverview() {
         if (!ctxOverviewEl || !ctxState.summary) return;
@@ -11333,9 +11426,42 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var crPct = totalIn > 0 ? Math.min(100, Math.round((cr / totalIn) * 1000) / 10) : 0;
         var moDays = Math.max(1, new Date().getDate());
         var subInfo = s.subagents && s.subagents.subagent ? s.subagents.subagent : { total: 0 };
-        var ctxLine = (s.context && s.context.available)
-          ? '<span class="wbs-ctx-live-pill">当前上下文 ' + esc(formatTokenCount(s.context.used)) + ' / ' + esc(formatTokenCount(s.context.size)) + ' (' + esc(s.context.pct == null ? '—' : s.context.pct + '%') + ')</span>'
-          : '';
+        var ctxLine = '';
+        if (s.context && s.context.available) {
+          var dualCache = '';
+          if (s.context.lastTurnCache && s.context.sessionCache) {
+            dualCache = ' · 本轮缓存 ' + s.context.lastTurnCache.hitRate + '% / 累计 ' + s.context.sessionCache.hitRate + '%';
+          }
+          ctxLine = '<span class="wbs-ctx-live-pill">当前上下文 ' + esc(formatTokenCount(s.context.used)) + ' / ' + esc(formatTokenCount(s.context.size)) + ' (' + esc(s.context.pct == null ? '—' : s.context.pct + '%') + ')' + esc(dualCache) + '</span>';
+        }
+        if (ctxOverviewEl) ctxOverviewEl.setAttribute('data-ctx-palette', ctxState.palette || 'theme');
+        var paletteOpts = [['theme', '跟随主题'], ['emerald', '翠绿'], ['amber', '琥珀'], ['violet', '紫罗兰'], ['indigo', '靛蓝']].map(function (it) {
+          return '<button type="button" data-ctx-palette="' + it[0] + '" class="' + (ctxState.palette === it[0] ? 'active' : '') + '">' + it[1] + '</button>';
+        }).join('');
+        var showCost = usagePrefs.showCost !== false;
+        var costObj = s.cost || {};
+        function fmtCostLine(c, days) {
+          if (!showCost || !c || !Number.isFinite(Number(c.totalUsd))) return '';
+          var usd = Number(c.totalUsd) || 0;
+          var cny = Number(c.totalCny) || 0;
+          var avg = days > 0 ? usd / days : 0;
+          return '<div class="wbs-ctx-cost" title="按公开 API 标价估算，非实际扣费（部分免费/活动模型计 $0）">≈ $' + usd.toFixed(2) + ' (¥' + cny.toFixed(2) + ')' + (days > 0 ? ' · 日均 $' + avg.toFixed(2) : '') + '</div>';
+        }
+        var planCny = Number(usagePrefs.monthlyPlanCny) || 0;
+        var costBannerHtml = '';
+        if (showCost && costObj.allTime) {
+          var ac = costObj.allTime;
+          var savedCny = Number(ac.savedByCacheCny) || 0;
+          var cov = Number(ac.coveragePct) || 0;
+          var activeDaysAll = Math.max(1, Number(all.activeDays) || 1);
+          var monthlyEqCny = (Number(ac.totalCny) || 0) / activeDaysAll * 30;
+          var roiText = planCny > 0 ? ' · 折合月均 ¥' + monthlyEqCny.toFixed(0) + '（' + (monthlyEqCny / planCny).toFixed(1) + 'x 回本）' : '';
+          costBannerHtml = '<div class="wbs-ctx-cost-banner"><span><b>API 参考价值</b>（估算，非实际扣费）</span><span>累计 ≈ <b>$' + (Number(ac.totalUsd) || 0).toFixed(2) + '</b> (¥' + (Number(ac.totalCny) || 0).toFixed(2) + ') · 缓存省下 <b>¥' + savedCny.toFixed(2) + '</b> · 覆盖率 ' + cov.toFixed(0) + '%' + esc(roiText) + '</span></div>';
+        }
+        var costByModel = Object.create(null);
+        if (ctxState.breakdown && ctxState.breakdown.cost && Array.isArray(ctxState.breakdown.cost.byModel)) {
+          ctxState.breakdown.cost.byModel.forEach(function (cm) { if (cm && cm.model != null) costByModel[cm.model] = cm; });
+        }
         ctxOverviewEl.innerHTML =
           '<div class="wbs-ctx-toolbar">' +
             '<label class="wbs-ctx-scope"><span>范围</span><select data-ctx-account>' + acctOpts + '</select></label>' +
@@ -11343,11 +11469,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             ctxLine +
             '<span class="wbs-ctx-idx-status' + (idx.state === 'building' ? ' is-building' : '') + '" title="独立 SQLite 增量索引，不改动官方 workbuddy.db">' + esc(idxLabel) + '</span>' +
           '</div>' +
+          costBannerHtml +
           '<div class="wbs-ctx-hero-grid">' +
-            '<div class="wbs-ctx-card is-primary"><div class="wbs-ctx-card-head"><span>累计处理 Token</span><em>累计</em></div><small>含缓存读取' + (idx.state === 'building' ? ' · 统计中' : '') + '</small><strong class="wbs-ctx-big">' + esc(formatTokenCount(all.total)) + '</strong><div class="wbs-ctx-sub">' + esc(fmtExact(all.total)) + ' Tokens</div><div class="wbs-ctx-sub">' + esc(fmtExact(all.calls)) + ' 次调用 · ' + (all.activeDays || 0) + ' 个活跃天</div></div>' +
-            '<div class="wbs-ctx-card"><div class="wbs-ctx-card-head"><span>今日使用</span><em>今日</em></div><strong>' + esc(formatTokenCount(td.total)) + '</strong><div class="wbs-ctx-sub">' + esc(fmtExact(td.calls)) + ' 次调用</div><div class="wbs-ctx-sub">缓存命中 ' + esc(td.input ? td.hitRate + '%' : '—') + '</div></div>' +
-            '<div class="wbs-ctx-card"><div class="wbs-ctx-card-head"><span>本月使用</span><em>本月</em></div><strong>' + esc(formatTokenCount(mo.total)) + '</strong><div class="wbs-ctx-sub">日均 ' + esc(formatTokenCount((mo.total || 0) / moDays)) + '</div><div class="wbs-ctx-sub">' + (mo.activeDays || 0) + ' 天活跃</div></div>' +
-            '<div class="wbs-ctx-card"><div class="wbs-ctx-card-head"><span>年度使用</span><em>本年</em></div><strong>' + esc(formatTokenCount(yr.total)) + '</strong><div class="wbs-ctx-sub">' + (yr.activeDays || 0) + ' 活跃天</div><div class="wbs-ctx-sub">输出 ' + esc(formatTokenCount(yr.output)) + '</div></div>' +
+            '<div class="wbs-ctx-card is-primary"><div class="wbs-ctx-card-head"><span>累计处理 Token</span><em>累计</em></div><small>含缓存读取' + (idx.state === 'building' ? ' · 统计中' : '') + '</small><strong class="wbs-ctx-big">' + esc(formatTokenCount(all.total)) + '</strong><div class="wbs-ctx-sub">' + esc(fmtExact(all.total)) + ' Tokens</div><div class="wbs-ctx-sub">' + esc(fmtExact(all.calls)) + ' 次调用 · ' + (all.activeDays || 0) + ' 个活跃天</div>' + fmtCostLine(costObj.allTime, all.activeDays || 0) + '</div>' +
+            '<div class="wbs-ctx-card"><div class="wbs-ctx-card-head"><span>今日使用</span><em>今日</em></div><strong>' + esc(formatTokenCount(td.total)) + '</strong><div class="wbs-ctx-sub">' + esc(fmtExact(td.calls)) + ' 次调用</div><div class="wbs-ctx-sub">缓存命中 ' + esc(td.input ? td.hitRate + '%' : '—') + '</div>' + fmtCostLine(costObj.today, 0) + '</div>' +
+            '<div class="wbs-ctx-card"><div class="wbs-ctx-card-head"><span>本月使用</span><em>本月</em></div><strong>' + esc(formatTokenCount(mo.total)) + '</strong><div class="wbs-ctx-sub">日均 ' + esc(formatTokenCount((mo.total || 0) / moDays)) + '</div><div class="wbs-ctx-sub">' + (mo.activeDays || 0) + ' 天活跃</div>' + fmtCostLine(costObj.month, moDays) + '</div>' +
+            '<div class="wbs-ctx-card"><div class="wbs-ctx-card-head"><span>年度使用</span><em>本年</em></div><strong>' + esc(formatTokenCount(yr.total)) + '</strong><div class="wbs-ctx-sub">' + (yr.activeDays || 0) + ' 活跃天</div><div class="wbs-ctx-sub">输出 ' + esc(formatTokenCount(yr.output)) + '</div>' + fmtCostLine(costObj.year, yr.activeDays || 0) + '</div>' +
           '</div>' +
           '<div class="wbs-ctx-cache-strip">' +
             '<div class="wbs-ctx-cache-nums"><span>新输入未缓存 <b>' + esc(formatTokenCount(uncached)) + '</b></span><span>缓存读取 <b>' + esc(formatTokenCount(cr)) + '</b></span><span>总输入含缓存 <b>' + esc(formatTokenCount(totalIn)) + '</b></span><span>输出 <b>' + esc(formatTokenCount(out)) + '</b></span><span class="wbs-ctx-hit">缓存读取占比 <b>' + esc(totalIn ? crPct + '%' : '—') + '</b></span></div>' +
@@ -11364,18 +11491,53 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             buildHeatmapHtml(ctxState.activity, ctxState.view) +
           '</div>' +
           (ctxState.breakdown && (ctxState.breakdown.models || []).length
-            ? '<div class="wbs-ctx-model-box"><div class="wbs-token-stats-section-title">全历史模型分布<small>已按全局去重口径汇总</small></div><div class="wbs-ctx-model-list">' +
+            ? '<div class="wbs-ctx-model-box"><div class="wbs-token-stats-section-title">全历史模型分布<small>已按全局去重口径汇总' + (showCost ? ' · 含 API 参考价' : '') + '</small></div><div class="wbs-ctx-model-list">' +
               ctxState.breakdown.models.slice(0, 8).map(function (m) {
                 var pct = all.total > 0 ? Math.round((m.total / all.total) * 1000) / 10 : 0;
-                return '<div class="wbs-ctx-model-row"><span title="' + escAttr(m.model) + '">' + esc(m.model) + '</span><b>' + esc(formatTokenCount(m.total)) + '</b><em>' + esc(pct + '%') + '</em><em>' + esc(m.calls + '次') + '</em><em>' + esc('命中' + m.hitRate + '%') + '</em></div>';
+                var cm = showCost ? costByModel[m.model] : null;
+                var costTag = cm ? (cm.matched ? ' · ≈$' + (Number(cm.costUsd) || 0).toFixed(2) : ' · 未定价') : '';
+                return '<div class="wbs-ctx-model-row"><span title="' + escAttr(m.model + costTag) + '">' + esc(m.model) + (costTag ? '<small class="wbs-ctx-mcost">' + esc(costTag) + '</small>' : '') + '</span><b>' + esc(formatTokenCount(m.total)) + '</b><em>' + esc(pct + '%') + '</em><em>' + esc(m.calls + '次') + '</em><em>' + esc('命中' + m.hitRate + '%') + '</em></div>';
               }).join('') + '</div></div>'
-            : '');
+            : '') +
+          '<details class="wbs-ctx-prefs"' + (ctxState.prefsOpen ? ' open' : '') + '><summary>热力图色阶与面板外观自定义</summary><div class="wbs-ctx-prefs-body"><span>色阶预设：</span><div class="wbs-ctx-palette-pills">' + paletteOpts + '</div><label class="wbs-ctx-check"><input type="checkbox" data-ctx-show-cost' + (showCost ? ' checked' : '') + '><span>显示 API 参考金额（估算）</span></label><label class="wbs-ctx-plan"><span>月度订阅价 ¥</span><input type="number" min="0" step="1" data-ctx-plan value="' + escAttr(planCny > 0 ? String(planCny) : '') + '" placeholder="选填"></label></div></details>';
         var sel = ctxOverviewEl.querySelector('[data-ctx-account]');
-        if (sel) sel.addEventListener('change', function () { ctxState.account = sel.value; loadCtxOverview(false); });
+        if (sel) sel.addEventListener('change', function () { ctxState.account = sel.value; saveUsagePrefs({ account: sel.value }); loadCtxOverview(false); });
         var subCb = ctxOverviewEl.querySelector('[data-ctx-subagents]');
-        if (subCb) subCb.addEventListener('change', function () { ctxState.includeSubagents = subCb.checked; loadCtxOverview(false); });
+        if (subCb) subCb.addEventListener('change', function () { ctxState.includeSubagents = subCb.checked; saveUsagePrefs({ includeSubagents: subCb.checked }); loadCtxOverview(false); });
         ctxOverviewEl.querySelectorAll('[data-ctx-view]').forEach(function (btn) {
-          btn.addEventListener('click', function () { ctxState.view = btn.getAttribute('data-ctx-view'); renderCtxOverview(); });
+          btn.addEventListener('click', function () { ctxState.view = btn.getAttribute('data-ctx-view'); saveUsagePrefs({ heatView: ctxState.view }); renderCtxOverview(); });
+        });
+        ctxOverviewEl.querySelectorAll('[data-ctx-palette]').forEach(function (btn) {
+          btn.addEventListener('click', function () { ctxState.palette = btn.getAttribute('data-ctx-palette'); saveUsagePrefs({ heatPalette: ctxState.palette }); renderCtxOverview(); });
+        });
+        var prefsDetails = ctxOverviewEl.querySelector('.wbs-ctx-prefs');
+        if (prefsDetails) prefsDetails.addEventListener('toggle', function () { ctxState.prefsOpen = prefsDetails.open; });
+        var costCb = ctxOverviewEl.querySelector('[data-ctx-show-cost]');
+        if (costCb) costCb.addEventListener('change', function () { usagePrefs.showCost = costCb.checked; saveUsagePrefs({ showCost: costCb.checked }); renderCtxOverview(); });
+        var planInput = ctxOverviewEl.querySelector('[data-ctx-plan]');
+        if (planInput) planInput.addEventListener('change', function () { var v = Math.max(0, Number(planInput.value) || 0); usagePrefs.monthlyPlanCny = v; saveUsagePrefs({ monthlyPlanCny: v }); renderCtxOverview(); });
+        var dayClose = ctxOverviewEl.querySelector('[data-ctx-day-close]');
+        if (dayClose) dayClose.addEventListener('click', function () { ctxState.selectedDay = ''; ctxState.dayDetail = null; renderCtxOverview(); });
+        ctxOverviewEl.querySelectorAll('.wbs-ctx-cell[data-day]:not(.lvl-off)').forEach(function (cell) {
+          cell.addEventListener('click', function () {
+            var day = cell.getAttribute('data-day');
+            if (!day) return;
+            if (ctxState.selectedDay === day) { ctxState.selectedDay = ''; ctxState.dayDetail = null; renderCtxOverview(); return; }
+            ctxState.selectedDay = day;
+            ctxState.dayDetailLoading = true;
+            renderCtxOverview();
+            var dqs = '?day=' + encodeURIComponent(day) + '&includeSubagents=' + (ctxState.includeSubagents ? '1' : '0') + (ctxState.account ? '&account=' + encodeURIComponent(ctxState.account) : '');
+            api('/api/usage/day-detail' + dqs).then(function (dd) {
+              if (!mask.isConnected || ctxState.selectedDay !== day) return;
+              ctxState.dayDetail = dd || null;
+              ctxState.dayDetailLoading = false;
+              renderCtxOverview();
+            }).catch(function () {
+              if (!mask.isConnected || ctxState.selectedDay !== day) return;
+              ctxState.dayDetailLoading = false;
+              renderCtxOverview();
+            });
+          });
         });
       }
       function loadCtxOverview(triggerReindex) {
@@ -16709,6 +16871,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var parts = [];
         if (ctxLastCtxData && ctxLastCtxData.available && ctxLastCtxData.size > 0) {
           parts.push('当前上下文：' + formatTokenCount(ctxLastCtxData.used) + ' / ' + formatTokenCount(ctxLastCtxData.size) + ' (' + (ctxLastCtxData.pct == null ? '—' : ctxLastCtxData.pct + '%') + ')');
+          if (ctxLastCtxData.lastTurnCache) parts.push('本轮缓存命中：' + ctxLastCtxData.lastTurnCache.hitRate + '%（' + (ctxLastCtxData.lastTurnCache.model || '当前模型') + '）');
+          if (ctxLastCtxData.sessionCache) parts.push('会话累计缓存：' + ctxLastCtxData.sessionCache.hitRate + '%（' + ctxLastCtxData.sessionCache.calls + ' 次调用）');
         } else {
           parts.push('当前上下文：暂无会话数据');
         }
@@ -16758,11 +16922,74 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           updateCtxCapsuleTitle();
         }).catch(function () {});
       }
+      var quotaCapsule = root.querySelector('#wbs-quota-capsule');
+      var quotaRingFg = quotaCapsule ? quotaCapsule.querySelector('.wbs-quota-ring-fg') : null;
+      var quotaLabelEl = quotaCapsule ? quotaCapsule.querySelector('[data-quota-label]') : null;
+      var quotaValEl = quotaCapsule ? quotaCapsule.querySelector('[data-quota-val]') : null;
+      function fmtResetShort(ms) {
+        var diff = Number(ms) - Date.now();
+        if (!Number.isFinite(diff) || diff <= 0) return '即将重置';
+        var mins = Math.round(diff / 60000);
+        if (mins < 60) return mins + ' 分钟后重置';
+        var hrs = Math.floor(mins / 60);
+        var rm = mins % 60;
+        return hrs + 'h' + (rm ? rm + 'm' : '') + ' 后重置';
+      }
+      function refreshQuotaOnly(force) {
+        if (!quotaCapsule || !alive || (!force && document.hidden)) return;
+        api('/api/model-quota').then(function (d) {
+          if (!alive || !d || !d.ok) return;
+          var models = Array.isArray(d.models) ? d.models : [];
+          var freeRows = models.filter(function (m) { return m && typeof m.remainPercent === 'number' && (m.freeId || m.creditRate === 0); });
+          var pick = null;
+          if (freeRows.length) {
+            pick = freeRows.slice().sort(function (a, b) { return a.remainPercent - b.remainPercent; })[0];
+          }
+          var acct = d.account || {};
+          var tips = [];
+          if (acct.unlimited) tips.push('账号积分：不限量');
+          else if (typeof acct.credits === 'number') tips.push('账号积分：' + fmtCredits(acct.credits) + (typeof acct.todayCredits === 'number' ? '（今日已用 ' + fmtCredits(acct.todayCredits) + '）' : ''));
+          freeRows.slice(0, 6).forEach(function (m) {
+            tips.push((m.name || m.id) + '：剩余 ' + m.remainPercent + '%' + (m.resetAt ? ' · ' + fmtResetShort(m.resetAt) : ''));
+          });
+          if (pick) {
+            var pct = Math.max(0, Math.min(100, Number(pick.remainPercent)));
+            var shortName = String(pick.name || pick.id || '额度').replace(/[-_].*$/, '').slice(0, 6);
+            if (quotaLabelEl) quotaLabelEl.textContent = shortName;
+            if (quotaValEl) quotaValEl.textContent = pct + '%';
+            if (quotaRingFg) {
+              quotaRingFg.style.strokeDashoffset = String(ctxRingCircumference * (1 - pct / 100));
+              quotaRingFg.setAttribute('data-level', pct <= 12 ? 'crit' : (pct <= 30 ? 'warn' : 'ok'));
+            }
+            quotaCapsule.hidden = false;
+          } else if (typeof acct.credits === 'number' && !acct.unlimited) {
+            if (quotaLabelEl) quotaLabelEl.textContent = '积分';
+            if (quotaValEl) quotaValEl.textContent = formatTokenCount(acct.credits);
+            if (quotaRingFg) {
+              quotaRingFg.style.strokeDashoffset = '0';
+              quotaRingFg.setAttribute('data-level', acct.credits <= 50 ? 'crit' : (acct.credits <= 200 ? 'warn' : 'ok'));
+            }
+            quotaCapsule.hidden = false;
+          } else {
+            quotaCapsule.hidden = true;
+          }
+          tips.push('点击打开账号与额度面板');
+          quotaCapsule.title = tips.join('\n');
+        }).catch(function () {});
+      }
+      if (quotaCapsule) {
+        quotaCapsule.addEventListener('click', function (event) {
+          event.stopPropagation();
+          setOpen(true);
+          var acctTab = root.querySelector('.wbs-tab[data-tab="account"]');
+          if (acctTab) acctTab.click();
+        });
+      }
       function onCtxVisibility() {
-        if (!document.hidden) { refreshCtxOnly(true); refreshSumOnly(true); }
+        if (!document.hidden) { refreshCtxOnly(true); refreshSumOnly(true); refreshQuotaOnly(false); }
       }
       document.addEventListener('visibilitychange', onCtxVisibility);
-      window.__wbsRefreshCtxCapsule = function () { refreshCtxOnly(true); refreshSumOnly(true); };
+      window.__wbsRefreshCtxCapsule = function () { refreshCtxOnly(true); refreshSumOnly(true); refreshQuotaOnly(true); };
       ctxCapsule.addEventListener('click', function (event) {
         event.stopPropagation();
         window.__wbsPendingTokenStatsTab = 'token';
@@ -16775,16 +17002,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }, 1500);
       var ctxPollCtxTimer = setInterval(function () { refreshCtxOnly(false); }, 12000);
       var ctxSumTimer = setInterval(function () { refreshSumOnly(false); }, 20000);
+      var ctxQuotaTimer = setInterval(function () { refreshQuotaOnly(false); }, 60000);
       var ctxFastTimer = setInterval(function () {
         if (ctxLastSumData && ctxLastSumData.index && ctxLastSumData.index.state === 'building') refreshSumOnly(false);
       }, 5000);
       refreshCtxOnly(true);
       refreshSumOnly(true);
+      refreshQuotaOnly(true);
       registerDisposer(function () {
         document.removeEventListener('visibilitychange', onCtxVisibility);
         clearInterval(ctxTimer);
         clearInterval(ctxPollCtxTimer);
         clearInterval(ctxSumTimer);
+        clearInterval(ctxQuotaTimer);
         clearInterval(ctxFastTimer);
         if (window.__wbsRefreshCtxCapsule) { try { delete window.__wbsRefreshCtxCapsule; } catch (_) {} }
       });
@@ -24327,10 +24557,28 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     'html.cb-dark #wbs-token-stats-modal,html[data-theme="dark"] #wbs-token-stats-modal,body[data-vscode-theme-name*="dark" i] #wbs-token-stats-modal{color-scheme:dark;background:rgba(0,0,0,.56)}#wbs-token-stats-modal .wbs-token-stats-modal{box-sizing:border-box}.wbs-token-stats-modal{position:relative}.wbs-credit-stats-toolbar{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;font-size:11px;color:var(--wb-icon-secondary,#667085)}.wbs-token-stats-grid.wbs-credit-stats-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.wbs-credit-chart{height:176px}.wbs-credit-sync{height:auto;min-height:28px;white-space:normal}.wbs-credit-sync-overlay{position:absolute;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;padding:16px;background:color-mix(in srgb,var(--wb-bg-popover,#fff) 84%,transparent);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);border-radius:inherit;pointer-events:auto}.wbs-credit-sync-overlay[hidden],[data-credit-result][hidden],[data-usage-pane][hidden]{display:none!important}.wbs-credit-sync-progress{display:flex;flex-direction:column;align-items:stretch;gap:12px;width:min(100%,340px);font-size:12px;line-height:1.6;overflow-wrap:anywhere;color:var(--wb-color-text-primary,#1f1f1f)}.wbs-credit-sync-progress>span{color:var(--wb-icon-secondary,#667085)}.wbs-credit-sync-progress progress{width:100%;height:8px;accent-color:var(--wb-button-primary-bg,#1f1f1f)}.wbs-credit-sync-progress button{align-self:center}.wbs-usage-tabs button:focus-visible,.wbs-credit-sync:focus-visible{outline:2px solid var(--wb-color-text-primary,#1f1f1f);outline-offset:2px}',
     '@media(max-width:700px){.wbs-usage-modal-mask{padding:12px}.wbs-usage-columns{grid-template-columns:1fr}.wbs-token-stats-modal{width:calc(100vw - 24px);max-width:calc(100vw - 24px);height:calc(100vh - 24px);max-height:calc(100vh - 24px)}.wbs-token-stats-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}',
     '@media(max-width:620px){.wbs-usage-header{padding:14px 14px 0}.wbs-usage-scroll{padding:4px 14px 14px}.wbs-token-stats-modal>.wbs-modal-actions{padding:10px 14px}.wbs-trend-controls{flex-direction:column}.wbs-trend-legend{width:100%;flex:none}.wbs-usage-segment button{min-width:0}}',
-    '.wbs-ctx-capsule{--wbs-ctx-accent:var(--wb-status-success,#22a06b);position:fixed;top:3px;right:148px;z-index:2147483640;display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border:1px solid var(--wb-border-default,rgba(20,24,32,.14));border-radius:999px;background:color-mix(in srgb,var(--wb-bg-popover,#fff) 92%,transparent);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;font-size:11.5px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums;cursor:pointer;white-space:nowrap;-webkit-app-region:no-drag;box-shadow:0 1px 3px rgba(0,0,0,.06);transition:background .15s,border-color .15s,color .15s,box-shadow .15s}',
-    '.wbs-ctx-capsule.is-mac{right:16px}',
-    '.wbs-ctx-capsule:hover{background:var(--wb-bg-hover,rgba(0,0,0,.05));border-color:var(--wb-border-strong,rgba(20,24,32,.25))}',
-    '.wbs-ctx-capsule:focus-visible{outline:2px solid var(--wbs-ctx-accent);outline-offset:1px}',
+    '.wbs-titlebar-pills{position:fixed;top:3px;right:148px;z-index:2147483640;display:inline-flex;align-items:center;gap:6px;-webkit-app-region:no-drag}',
+    '.wbs-titlebar-pills.is-mac{right:16px}',
+    '.wbs-quota-capsule,.wbs-ctx-capsule{--wbs-ctx-accent:var(--wb-status-success,#22a06b);display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border:1px solid var(--wb-border-default,rgba(20,24,32,.14));border-radius:999px;background:color-mix(in srgb,var(--wb-bg-popover,#fff) 92%,transparent);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;font-size:11.5px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums;cursor:pointer;white-space:nowrap;-webkit-app-region:no-drag;box-shadow:0 1px 3px rgba(0,0,0,.06);transition:background .15s,border-color .15s,color .15s,box-shadow .15s}',
+    '.wbs-quota-capsule[hidden]{display:none!important}',
+    '.wbs-quota-cap-label{font-weight:500;opacity:.8;font-size:10.5px}.wbs-quota-cap-val{font-weight:700}',
+    '.wbs-quota-capsule:hover,.wbs-ctx-capsule:hover{background:var(--wb-bg-hover,rgba(0,0,0,.05));border-color:var(--wb-border-strong,rgba(20,24,32,.25))}',
+    '.wbs-quota-capsule:focus-visible,.wbs-ctx-capsule:focus-visible{outline:2px solid var(--wbs-ctx-accent);outline-offset:1px}',
+    '.wbs-usage-set-default{margin-left:auto!important;align-self:center;padding:3px 9px!important;height:24px;border:1px solid var(--wb-border-default,#d0d5dd)!important;border-radius:6px;font-size:10.5px!important;color:var(--wb-color-text-secondary,#667085)!important}.wbs-usage-set-default.is-default{border-color:var(--wbs-ctx-accent,#22a06b)!important;color:var(--wbs-ctx-accent,#22a06b)!important;font-weight:600}',
+    '.wbs-ctx-heat-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:8px;padding:7px 10px;border-radius:8px;background:var(--wb-bg-tertiary,#f4f5f7);font-size:10.5px;color:var(--wb-color-text-secondary,#667085)}.wbs-ctx-heat-summary>div{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0}.wbs-ctx-heat-summary strong{color:var(--wb-color-text-primary,#1f1f1f);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.wbs-ctx-thresholds{font-size:9.5px;color:var(--wb-icon-tertiary,#8a8f98);margin-left:4px;font-variant-numeric:tabular-nums}',
+    '.wbs-ctx-cell{cursor:pointer}.wbs-ctx-cell.lvl-off{cursor:default}.wbs-ctx-cell.is-selected{outline:2px solid var(--wb-color-text-primary,#1f1f1f);outline-offset:-1px}',
+    '.wbs-ctx-day-drawer{margin-top:8px;padding:9px 11px;border:1px solid var(--wb-border-subtle,#e5e7eb);border-radius:8px;background:var(--wb-bg-secondary,#fafafa)}.wbs-ctx-day-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:11.5px;color:var(--wb-color-text-primary,#1f1f1f)}.wbs-ctx-day-head button{border:0;background:transparent;color:var(--wb-color-text-secondary,#667085);font:inherit;font-size:10.5px;cursor:pointer;padding:2px 6px}',
+    '.wbs-ctx-prefs{margin-top:2px;padding:7px 11px;border:1px solid var(--wb-border-subtle,#e5e7eb);border-radius:9px;background:var(--wb-bg-popover,#fff);font-size:11px;color:var(--wb-color-text-secondary,#667085)}.wbs-ctx-prefs>summary{cursor:pointer;user-select:none;font-weight:600}.wbs-ctx-prefs-body{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}.wbs-ctx-palette-pills{display:inline-flex;gap:5px;flex-wrap:wrap}.wbs-ctx-palette-pills button{height:24px;padding:0 9px;border:1px solid var(--wb-border-default,#d0d5dd);border-radius:999px;background:transparent;color:var(--wb-color-text-secondary,#667085);font:inherit;font-size:10.5px;cursor:pointer}.wbs-ctx-palette-pills button.active{border-color:var(--wbs-ctx-accent);background:color-mix(in srgb,var(--wbs-ctx-accent) 14%,transparent);color:var(--wb-color-text-primary,#1f1f1f);font-weight:600}',
+    '.wbs-ctx-overview[data-ctx-palette="emerald"]{--wbs-ctx-accent:#10b981!important}',
+    '.wbs-ctx-overview[data-ctx-palette="amber"]{--wbs-ctx-accent:#d97706!important}',
+    '.wbs-ctx-overview[data-ctx-palette="violet"]{--wbs-ctx-accent:#7c3aed!important}',
+    '.wbs-ctx-overview[data-ctx-palette="indigo"]{--wbs-ctx-accent:#4f46e5!important}',
+    '.wbs-ctx-cost{font-size:10px;color:var(--wbs-ctx-accent);font-variant-numeric:tabular-nums;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.wbs-ctx-cost-banner{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 11px;border:1px solid color-mix(in srgb,var(--wbs-ctx-accent) 28%,var(--wb-border-subtle,#e5e7eb));border-radius:9px;background:color-mix(in srgb,var(--wbs-ctx-accent) 6%,var(--wb-bg-popover,#fff));font-size:11px;color:var(--wb-color-text-secondary,#667085);font-variant-numeric:tabular-nums}.wbs-ctx-cost-banner b{color:var(--wb-color-text-primary,#1f1f1f)}',
+    '.wbs-ctx-mcost{font-size:9.5px;color:var(--wb-icon-secondary,#667085);font-weight:400}',
+    '.wbs-ctx-plan{display:inline-flex;align-items:center;gap:5px}.wbs-ctx-plan input{width:72px;height:24px;padding:0 6px;border:1px solid var(--wb-border-default,#d0d5dd);border-radius:6px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;font-size:10.5px}',
+    '@media(max-width:760px){.wbs-ctx-heat-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.wbs-quota-cap-label{display:none}}',
     '.wbs-ctx-ring{display:block;transform:rotate(-90deg);flex-shrink:0}.wbs-ctx-ring-bg{fill:none;stroke:var(--wb-border-default,rgba(0,0,0,.14));stroke-width:2.2}.wbs-ctx-ring-fg{fill:none;stroke:var(--wbs-ctx-accent);stroke-width:2.2;stroke-linecap:round;transition:stroke-dashoffset .25s ease,stroke .2s}.wbs-ctx-ring-fg[data-level="warn"]{stroke:var(--wb-status-warning,#d97706)}.wbs-ctx-ring-fg[data-level="crit"]{stroke:var(--wb-status-error,#dc2626)}.wbs-ctx-ring-fg[data-level="none"]{stroke:var(--wb-icon-tertiary,#9aa0a6)}',
     '.wbs-ctx-cap-sep{opacity:.45;font-weight:400}.wbs-ctx-cap-total{color:var(--wb-color-text-primary,#1f1f1f)}.wbs-ctx-cap-dot{width:6px;height:6px;border-radius:50%;background:var(--wb-status-info,#0ea5e9);animation:wbs-ctx-pulse 1.2s ease-in-out infinite}.wbs-ctx-cap-dot[hidden]{display:none}@keyframes wbs-ctx-pulse{0%,100%{opacity:1}50%{opacity:.25}}',
     '@media(max-width:760px){.wbs-ctx-cap-pct,.wbs-ctx-cap-sep{display:none}.wbs-ctx-capsule{padding:0 8px}}',
@@ -24361,28 +24609,28 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-ctx-heat-empty{padding:24px;text-align:center;font-size:11.5px;color:var(--wb-icon-tertiary,#8a8f98)}',
     '.wbs-ctx-model-box{padding:10px 12px;border:1px solid var(--wb-border-subtle,#e5e7eb);border-radius:10px;background:var(--wb-bg-popover,#fff)}.wbs-ctx-model-list{display:flex;flex-direction:column;gap:2px}.wbs-ctx-model-row{display:grid;grid-template-columns:minmax(0,1fr) 70px 48px 60px 66px;gap:8px;align-items:center;min-height:24px;font-size:11px;color:var(--wb-color-text-secondary,#667085);border-bottom:1px solid var(--wb-border-subtle,#eee)}.wbs-ctx-model-row:last-child{border-bottom:0}.wbs-ctx-model-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--wb-color-text-primary,#1f1f1f)}.wbs-ctx-model-row b{text-align:right;color:var(--wb-color-text-primary,#1f1f1f);font-variant-numeric:tabular-nums}.wbs-ctx-model-row em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums}',
     '@media(max-width:760px){.wbs-ctx-hero-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}',
-    'html.cb-dark .wbs-ctx-capsule,html[data-theme="dark"] .wbs-ctx-capsule,body[data-vscode-theme-name*="dark" i] .wbs-ctx-capsule{--wbs-ctx-accent:#2ee59d;background:rgba(22,22,27,.92);border-color:rgba(255,255,255,.14);color:rgba(255,255,255,.9)}',
-    'html.cb-dark .wbs-ctx-capsule:hover,html[data-theme="dark"] .wbs-ctx-capsule:hover,body[data-vscode-theme-name*="dark" i] .wbs-ctx-capsule:hover{background:rgba(42,42,50,.96);border-color:rgba(255,255,255,.26)}',
+    'html.cb-dark .wbs-quota-capsule,html[data-theme="dark"] .wbs-quota-capsule,html.cb-dark .wbs-ctx-capsule,html[data-theme="dark"] .wbs-ctx-capsule,body[data-vscode-theme-name*="dark" i] .wbs-ctx-capsule{--wbs-ctx-accent:#2ee59d;background:rgba(22,22,27,.92);border-color:rgba(255,255,255,.14);color:rgba(255,255,255,.9)}',
+    'html.cb-dark .wbs-quota-capsule:hover,html[data-theme="dark"] .wbs-quota-capsule:hover,html.cb-dark .wbs-ctx-capsule:hover,html[data-theme="dark"] .wbs-ctx-capsule:hover,body[data-vscode-theme-name*="dark" i] .wbs-ctx-capsule:hover{background:rgba(42,42,50,.96);border-color:rgba(255,255,255,.26)}',
     'html.cb-dark .wbs-ctx-overview,html[data-theme="dark"] .wbs-ctx-overview,body[data-vscode-theme-name*="dark" i] .wbs-ctx-overview{--wbs-ctx-accent:#2ee59d}',
     'html.cb-dark .wbs-ctx-cap-total,html[data-theme="dark"] .wbs-ctx-cap-total,body[data-vscode-theme-name*="dark" i] .wbs-ctx-cap-total{color:rgba(255,255,255,.95)}',
     'html.cb-dark .wbs-ctx-cell.lvl-0,html[data-theme="dark"] .wbs-ctx-cell.lvl-0,body[data-vscode-theme-name*="dark" i] .wbs-ctx-cell.lvl-0,html.cb-dark .wbs-ctx-legend i.lvl-0,html[data-theme="dark"] .wbs-ctx-legend i.lvl-0{background:rgba(255,255,255,.08)}',
     'html.cb-dark .wbs-ctx-cell.lvl-off,html[data-theme="dark"] .wbs-ctx-cell.lvl-off,body[data-vscode-theme-name*="dark" i] .wbs-ctx-cell.lvl-off{background:rgba(255,255,255,.04);opacity:.45}',
-    'html[data-wbs-theme-id="eye-care"] .wbs-ctx-capsule,html[data-wbs-theme-id="eye-care"] .wbs-ctx-overview{--wbs-ctx-accent:#3b6d11}',
-    'html[data-wbs-theme-id="eye-care"] .wbs-ctx-capsule{background:#f5f9f1;border-color:#c3d2b5;color:#2b3a26;box-shadow:0 1px 3px rgba(43,58,38,.08)}',
-    'html[data-wbs-theme-id="eye-care"] .wbs-ctx-capsule:hover{background:#e7efe0;border-color:#9fb88a}',
+    'html[data-wbs-theme-id="eye-care"] .wbs-quota-capsule,html[data-wbs-theme-id="eye-care"] .wbs-ctx-capsule,html[data-wbs-theme-id="eye-care"] .wbs-ctx-overview{--wbs-ctx-accent:#3b6d11}',
+    'html[data-wbs-theme-id="eye-care"] .wbs-quota-capsule,html[data-wbs-theme-id="eye-care"] .wbs-ctx-capsule{background:#f5f9f1;border-color:#c3d2b5;color:#2b3a26;box-shadow:0 1px 3px rgba(43,58,38,.08)}',
+    'html[data-wbs-theme-id="eye-care"] .wbs-quota-capsule:hover,html[data-wbs-theme-id="eye-care"] .wbs-ctx-capsule:hover{background:#e7efe0;border-color:#9fb88a}',
     'html[data-wbs-theme-id="eye-care"] .wbs-ctx-cap-total{color:#2b3a26}',
     'html[data-wbs-theme-id="eye-care"] .wbs-ctx-ring-bg{stroke:rgba(59,109,17,.22)}',
     'html[data-wbs-theme-id="eye-care"] .wbs-ctx-cell.lvl-0,html[data-wbs-theme-id="eye-care"] .wbs-ctx-legend i.lvl-0{background:#e3ebda}',
-    'html[data-wbs-theme-id="cyber-purple"] .wbs-ctx-capsule,html[data-wbs-theme-id="cyber-purple"] .wbs-ctx-overview{--wbs-ctx-accent:#7f77dd}',
-    'html[data-wbs-theme-id="cyber-purple"] .wbs-ctx-capsule{background:#1a1729;border-color:#3a3160;color:#e8e5ff;box-shadow:0 1px 4px rgba(18,16,30,.4)}',
-    'html[data-wbs-theme-id="cyber-purple"] .wbs-ctx-capsule:hover{background:#221d35;border-color:#645bc2}',
+    'html[data-wbs-theme-id="cyber-purple"] .wbs-quota-capsule,html[data-wbs-theme-id="cyber-purple"] .wbs-ctx-capsule,html[data-wbs-theme-id="cyber-purple"] .wbs-ctx-overview{--wbs-ctx-accent:#7f77dd}',
+    'html[data-wbs-theme-id="cyber-purple"] .wbs-quota-capsule,html[data-wbs-theme-id="cyber-purple"] .wbs-ctx-capsule{background:#1a1729;border-color:#3a3160;color:#e8e5ff;box-shadow:0 1px 4px rgba(18,16,30,.4)}',
+    'html[data-wbs-theme-id="cyber-purple"] .wbs-quota-capsule:hover,html[data-wbs-theme-id="cyber-purple"] .wbs-ctx-capsule:hover{background:#221d35;border-color:#645bc2}',
     'html[data-wbs-theme-id="cyber-purple"] .wbs-ctx-cap-total{color:#e8e5ff}',
     'html[data-wbs-theme-id="cyber-purple"] .wbs-ctx-ring-bg{stroke:rgba(159,148,235,.25)}',
     'html[data-wbs-theme-id="cyber-purple"] .wbs-ctx-cell.lvl-0,html[data-wbs-theme-id="cyber-purple"] .wbs-ctx-legend i.lvl-0{background:rgba(127,119,221,.16)}',
     'html[data-wbs-theme-id="cyber-purple"] .wbs-ctx-cell.lvl-off{background:rgba(127,119,221,.08);opacity:.45}',
-    'html[data-wbs-theme-id="nebula"] .wbs-ctx-capsule,html[data-wbs-theme-id="nebula"] .wbs-ctx-overview{--wbs-ctx-accent:#a99ff0}',
-    'html[data-wbs-theme-id="nebula"] .wbs-ctx-capsule{background:color-mix(in srgb,var(--wb-bg-popover,#151722) 62%,transparent);border-color:rgba(255,255,255,.18);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);color:var(--wb-color-text-primary,rgba(255,255,255,.92))}',
-    'html[data-wbs-theme-id="nebula"] .wbs-ctx-capsule:hover{background:color-mix(in srgb,var(--wb-bg-popover,#151722) 78%,transparent);border-color:rgba(255,255,255,.32)}',
+    'html[data-wbs-theme-id="nebula"] .wbs-quota-capsule,html[data-wbs-theme-id="nebula"] .wbs-ctx-capsule,html[data-wbs-theme-id="nebula"] .wbs-ctx-overview{--wbs-ctx-accent:#a99ff0}',
+    'html[data-wbs-theme-id="nebula"] .wbs-quota-capsule,html[data-wbs-theme-id="nebula"] .wbs-ctx-capsule{background:color-mix(in srgb,var(--wb-bg-popover,#151722) 62%,transparent);border-color:rgba(255,255,255,.18);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);color:var(--wb-color-text-primary,rgba(255,255,255,.92))}',
+    'html[data-wbs-theme-id="nebula"] .wbs-quota-capsule:hover,html[data-wbs-theme-id="nebula"] .wbs-ctx-capsule:hover{background:color-mix(in srgb,var(--wb-bg-popover,#151722) 78%,transparent);border-color:rgba(255,255,255,.32)}',
     'html[data-wbs-theme-id="nebula"] .wbs-ctx-cache-strip{background:color-mix(in srgb,var(--wb-bg-popover,#151722) 76%,transparent)}',
     '.wbs-modal.wbs-auto-discovery-modal{display:flex;flex-direction:column;width:min(980px,calc(100vw - 48px));max-width:calc(100vw - 48px);height:min(84vh,800px);max-height:calc(100vh - 48px);gap:0;padding:0;border:1px solid var(--wb-border-default,rgba(20,24,32,.14));border-radius:16px;box-shadow:0 24px 80px rgba(15,18,24,.22)}.wbs-auto-discovery-header{padding-bottom:14px}.wbs-auto-discovery-header .wbs-auto-modal-head{align-items:center;flex-wrap:wrap}.wbs-auto-discovery-head-actions{display:flex;align-items:center;gap:10px}.wbs-auto-discovery-header .wbs-auto-textbtn{white-space:normal;text-align:right}.wbs-auto-discovery-list{flex:1;gap:8px;padding-top:14px;scrollbar-width:thin;overscroll-behavior:contain}.wbs-auto-discovery-item{padding:13px 14px}.wbs-auto-discovery-footer{display:flex;align-items:center;margin:0}.wbs-auto-discovery-total{margin-right:auto;font-size:11px;color:var(--wb-color-text-secondary,#666)}.wbs-auto-discovery-header button:focus-visible{outline:2px solid var(--wb-button-primary-bg,#1f1f1f);outline-offset:2px}',
     '.wbs-auto-discovery-head-actions [data-auto-discovery-guide]{display:inline-flex;align-items:center;justify-content:center;min-height:30px;padding:6px 11px;border:1px solid var(--wb-button-primary-bg,#1f1f1f);border-radius:7px;background:var(--wb-button-primary-bg,#1f1f1f);color:var(--wb-button-primary-fg,#fff);font:inherit;font-size:11px;font-weight:600;text-decoration:none;white-space:nowrap;cursor:pointer;box-shadow:0 1px 2px rgba(0,0,0,.12)}.wbs-auto-discovery-head-actions [data-auto-discovery-guide]:hover{background:var(--wb-button-primary-bg-hover,var(--wb-button-primary-bg,#1f1f1f));color:var(--wb-button-primary-fg,#fff)}.wbs-auto-discovery-head-actions [data-auto-discovery-guide]:focus-visible{outline:2px solid var(--wb-button-primary-bg,#1f1f1f);outline-offset:2px}',

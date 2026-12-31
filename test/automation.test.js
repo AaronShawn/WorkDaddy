@@ -260,7 +260,7 @@ test('automation examples use the guarded new-agent-task route and refresh impor
   const daemon = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'daemon.js'), 'utf8');
   assert.match(inject, /wbs-auto-examples/);
   assert.match(inject, /\/api\/automations\/agent-generate/);
-  assert.match(inject, /automationState\.pollTimer = setInterval\(load, 2500\)/);
+  assert.match(inject, /automationState\.pollTimer = setInterval\(function \(\) \{[\s\S]{0,220}load\(\);[\s\S]{0,40}\}, 2500\);/);
   assert.match(daemon, /async function openNewAutomationAgentTask/);
   assert.match(daemon, /conversation-list-tab-button\.active/);
   assert.match(daemon, /workspace-new-task-button/);

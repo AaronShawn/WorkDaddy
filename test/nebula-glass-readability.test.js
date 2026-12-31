@@ -100,7 +100,8 @@ test('WorkDaddy usage popover and quota cards consume the shared glass tokens', 
 
 test('WorkDaddy panel and popover surfaces follow the dark glass theme', () => {
   expectAll(inject, [
-    /html\[data-wbs-theme-id="nebula"\] \.wbs-panel\{background:color-mix\(in srgb,#0a0a0a 60%,transparent\) !important/,
+    /html\[data-wbs-theme-id="nebula"\] \.wbs-panel\{background:transparent !important;color-scheme:dark !important\}/,
+    /html\[data-wbs-theme-id="nebula"\] \.wbs-panel::before\{background:color-mix\(in srgb,#0a0a0a 60%,transparent\) !important/,
     /html\[data-wbs-theme-id="nebula"\] :is\(\.wbs-status-popover,\.wbs-modal\)\{background:var\(--wbs-glass-popover,/,
     /html\[data-wbs-theme-id="nebula"\] \.wbs-pcard\{background:color-mix\(in srgb,#0a0a0a 18%,transparent\) !important;backdrop-filter:none !important/,
   ], 'panel surfaces');

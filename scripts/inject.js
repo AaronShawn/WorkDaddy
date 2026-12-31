@@ -4997,7 +4997,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var raf = window.requestAnimationFrame || function (callback) { return window.setTimeout(callback, 16); };
       conversationUsage.scrollFrame = raf(function () {
         conversationUsage.scrollFrame = null;
-        positionConversationUsage();
+        // 汇总条是 fixed 且锚定输入区，消息列表滚动不会改变其几何；滚动时只更新显隐状态，
+        // 不再每帧读取布局（issue #60：滚动不跟手的主因之一）。
         if (conversationUsage.popover && conversationUsage.popover.classList.contains('is-visible')) positionUsagePopover();
         updateConversationUsageScrollState();
       });
@@ -5448,13 +5449,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (conversationUsage.popover && conversationUsage.popover.classList.contains('is-visible')) positionUsagePopover();
       });
     }
-    listen(window, 'scroll', scheduleUsageReposition, true);
+    // 仅监听窗口/文档滚动：消息列表内部滚动不冒泡，不再用捕获阶段在每帧触发重定位。
+    listen(window, 'scroll', scheduleUsageReposition, { passive: true });
     listen(document, 'click', function () {
       scheduleHy4ChipUpdate();
       setBuildTimeout(scheduleHy4ChipUpdate, 60);
       setBuildTimeout(scheduleHy4ChipUpdate, 250);
     }, true);
-    setBuildInterval(syncConversationUsage, 800);
+    // 800ms → 2s：页面隐藏时跳过（issue #60：降低常驻轮询的布局读取频率）。
+    setBuildInterval(function () { if (!document.hidden) syncConversationUsage(); }, 2000);
     setBuildTimeout(syncConversationUsage, 120);
     registerDisposer(function () {
       if (conversationUsage.unsubscribe) { try { conversationUsage.unsubscribe(); } catch (_) {} }
@@ -5713,7 +5716,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     function syncThemeAuditRoot() {
-      if (!themeAudit || !alive) return;
+      if (!themeAudit || !alive || document.hidden) return;
       var nextThemeRoot = findThemeAuditRoot();
       if (nextThemeRoot !== themeAuditRoot) {
         themeAuditRoot = nextThemeRoot;
@@ -5787,6 +5790,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         document.documentElement.setAttribute('lang', WBS_LANGUAGE === 'zh' ? 'zh-CN' : 'en');
       } catch (_) {}
       applyInjectedI18n();
+      if (typeof i18nObserver !== 'undefined' && i18nObserver) {
+        if (WBS_LANGUAGE === 'zh') i18nObserver.disconnect();
+        else i18nObserver.observe(root, I18N_OBSERVE_OPTIONS);
+      }
       // 关于页 Segmented 控件状态同步（存在时）
       var langSeg = root && root.querySelector('.wbs-lang-seg');
       if (langSeg) {
@@ -5904,17 +5911,44 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       document.documentElement.setAttribute('lang', WBS_LANGUAGE === 'zh' ? 'zh-CN' : 'en');
     } catch (_) {}
     var i18nObserver = null;
+    var i18nPendingHosts = [];
+    var i18nFrame = null;
+    var I18N_OBSERVE_OPTIONS = { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['title', 'aria-label', 'placeholder', 'alt', 'data-tip'] };
+    function flushI18nHosts() {
+      i18nFrame = null;
+      if (!i18nPendingHosts.length) return;
+      var hosts = i18nPendingHosts.splice(0, i18nPendingHosts.length);
+      for (var i = 0; i < hosts.length; i++) {
+        if (hosts[i] && hosts[i].isConnected) applyI18n(hosts[i]);
+      }
+    }
     if (typeof MutationObserver !== 'undefined') {
       i18nObserver = new MutationObserver(function (records) {
-        if (i18nApplying) return;
+        if (i18nApplying || WBS_LANGUAGE === 'zh') return;
         for (var ri = 0; ri < records.length; ri++) {
-          var target = records[ri].target;
-          var host = target && target.nodeType === 1 ? target : (target && target.parentNode);
-          if (host && host.closest && host.closest('.wbs-root') === root) applyI18n(host);
+          var rec = records[ri];
+          var target = rec.target;
+          if (rec.type === 'childList' && rec.addedNodes && rec.addedNodes.length) {
+            for (var ai = 0; ai < rec.addedNodes.length; ai++) {
+              var added = rec.addedNodes[ai];
+              var host = added.nodeType === 1 ? added : added.parentNode;
+              if (host && host.nodeType === 1 && host.closest && host.closest('.wbs-root') === root && i18nPendingHosts.indexOf(host) < 0) i18nPendingHosts.push(host);
+            }
+            continue;
+          }
+          var attrHost = target && target.nodeType === 1 ? target : (target && target.parentNode);
+          if (attrHost && attrHost.closest && attrHost.closest('.wbs-root') === root && i18nPendingHosts.indexOf(attrHost) < 0) i18nPendingHosts.push(attrHost);
         }
+        if (i18nPendingHosts.length && i18nFrame == null) i18nFrame = requestBuildFrame(flushI18nHosts);
       });
-      i18nObserver.observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['title', 'aria-label', 'placeholder', 'alt', 'data-tip'] });
-      registerDisposer(function () { if (i18nObserver) i18nObserver.disconnect(); i18nObserver = null; });
+      // 中文是源语言（翻译恒等）：中文界面下不挂观察器，避免面板每次 DOM 变化都遍历文本节点；
+      // 切换到英文时由 setLanguage 重新挂上（issue #60）。
+      if (WBS_LANGUAGE !== 'zh') i18nObserver.observe(root, I18N_OBSERVE_OPTIONS);
+      registerDisposer(function () {
+        if (i18nObserver) { i18nObserver.disconnect(); i18nObserver = null; }
+        if (i18nFrame != null) { var cancelFrame = window.cancelAnimationFrame || clearTimeout; cancelFrame(i18nFrame); i18nFrame = null; }
+        i18nPendingHosts = [];
+      });
     }
     applyI18n(root);
 
@@ -7997,26 +8031,34 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // 官方新版 teams 工具条会把背景直接写在 tooltip 触发器的元素样式上，
     // 主题 CSS 即使带 !important 也可能被 React 重渲染后的内联值盖回去。
     // 毛玻璃主题下按实际节点写入内联透明背景，并在节点重建时重新应用。
+    var glassTriggersPatched = 0;
     function syncGlassComposerTriggerBackgrounds() {
       var html = document.documentElement;
       var glass = html && html.getAttribute('data-wbs-theme-id') === 'nebula';
+      if (!glass) {
+        if (!glassTriggersPatched) return;
+        var patched = document.querySelectorAll('[data-wbs-glass-trigger-patched="1"]');
+        for (var pi = 0; pi < patched.length; pi++) {
+          var pnode = patched[pi];
+          pnode.style.removeProperty('background');
+          pnode.style.removeProperty('background-color');
+          pnode.style.removeProperty('box-shadow');
+          pnode.removeAttribute('data-wbs-glass-trigger-patched');
+        }
+        glassTriggersPatched = 0;
+        return;
+      }
       var selector = '.teams-container .cr-input-toolbar__right > span.cr-voice-trigger-tooltip,' +
         '.teams-container .cr-input-toolbar__right > span.cr-voice-trigger-wrap > span.cr-voice-trigger-tooltip,' +
         '.teams-container .cr-input-toolbar__right > span.cr-context-usage-tooltip-trigger,' +
         '.teams-container .cr-input-toolbar__right > span.cr-enhance-button-tooltip';
       document.querySelectorAll(selector).forEach(function (node) {
-        if (glass) {
-          node.style.setProperty('background', 'transparent', 'important');
-          node.style.setProperty('background-color', 'transparent', 'important');
-          node.style.setProperty('box-shadow', 'none', 'important');
-          node.setAttribute('data-wbs-glass-trigger-patched', '1');
-        }
-        else if (node.getAttribute('data-wbs-glass-trigger-patched') === '1') {
-          node.style.removeProperty('background');
-          node.style.removeProperty('background-color');
-          node.style.removeProperty('box-shadow');
-          node.removeAttribute('data-wbs-glass-trigger-patched');
-        }
+        if (node.getAttribute('data-wbs-glass-trigger-patched') === '1') return;
+        node.style.setProperty('background', 'transparent', 'important');
+        node.style.setProperty('background-color', 'transparent', 'important');
+        node.style.setProperty('box-shadow', 'none', 'important');
+        node.setAttribute('data-wbs-glass-trigger-patched', '1');
+        glassTriggersPatched++;
       });
     }
     function onInputSync() { if (!alive) return; guardSessionChange(); scheduleFabPos(); syncStash(); syncQueueTags(); wrapQueueReorder(); }
@@ -8032,7 +8074,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       listen(document, 'compositionend', onInputSync);
       listen(document, 'keyup', onInputSync);
     }
-    listen(window, 'scroll', onInputSync, true);
     listen(window, 'resize', onInputSync);
     // 暂存项禁拖：捕获阶段拦截 dragstart（只 preventDefault/stopPropagation，不改 React 管理的 draggable 属性，
     // 不触发 mutation；普通项拖拽不受影响，官方 onDragStart 照常执行）
@@ -8048,14 +8089,43 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // 【稳定性】body 级 observer 只监听子节点增删（不再监听 class 属性变化），且处理 rAF 节流到每帧最多一次。
     // 切会话/长消息列表重渲染会产生海量 mutation，若每批都同步跑 watchSend(getComputedStyle)/syncQueueTags，
     // 会形成强制样式重算 + 全量扫描风暴占满主线程（切会话卡死的主因）。
+    // issue #60：虚拟列表滚动会在 body 下产生海量节点增删；合并 150ms 处理、忽略 WorkDaddy 自身 UI
+    // 引起的变更，并在滚动进行中暂停非关键扫描（滚动停止后再补一次），避免每帧 onDomChange 强制布局。
     var domChangePending = false;
-    function scheduleDomChange() {
+    var domChangeTimer = null;
+    var domChangeQueuedAt = 0;
+    var scrollActivityAt = 0;
+    var DOM_CHANGE_IDLE_MS = 150;
+    listen(window, 'scroll', function () { scrollActivityAt = Date.now(); }, { capture: true, passive: true });
+    function isOwnWbsMutation(record) {
+      var t = record && record.target;
+      var el = t && (t.nodeType === 1 ? t : t.parentElement);
+      if (!el || !el.closest) return false;
+      return !!el.closest('.wbs-root,#wbs-select-menu,#wbs-debug-panel,#wbs-style,[data-wbs-panel-overlay],.wbs-session-usage-summary,.wbs-session-usage-popover,.wbs-session-usage-spacer,.wbs-message-nav-root,.wbs-account-note-popover,.wbs-status-popover,.wbs-credit-summary-popover,.wbs-modal-mask,.wbs-panel-modal-mask,.wbs-fork-button,.wbs-stash-inline,.wbs-explore-inline,.wbs-queue-tag,.wbs-quick-export-button');
+    }
+    function scheduleDomChange(records) {
+      if (records && records.length) {
+        var relevant = false;
+        for (var i = 0; i < records.length; i++) {
+          if (!isOwnWbsMutation(records[i])) { relevant = true; break; }
+        }
+        if (!relevant) return;
+      }
       if (domChangePending) return;
       domChangePending = true;
-      requestBuildFrame(function () {
+      domChangeQueuedAt = Date.now();
+      var run = function () {
+        domChangeTimer = null;
+        var sinceScroll = Date.now() - scrollActivityAt;
+        // 滚动进行中继续延后，滚动停止 200ms 后补跑一次；最长饥饿保护 1.5s。
+        if (sinceScroll < 200 && Date.now() - domChangeQueuedAt < 1500) {
+          domChangeTimer = setTimeout(run, 200 - sinceScroll + 20);
+          return;
+        }
         domChangePending = false;
         if (alive) onDomChange();
-      });
+      };
+      domChangeTimer = setTimeout(run, DOM_CHANGE_IDLE_MS);
     }
     if (typeof MutationObserver !== 'undefined') {
       bodyObserver = new MutationObserver(scheduleDomChange);
@@ -8093,14 +8163,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       'wbs-fab-bottom-' + PROFILE_ID,
     ];
 
-    function fabPositionKey() {
-      var area = WBS_COMPAT.findConversationArea(document);
-      return area && area.kind === 'new-task' ? FAB_POSITION_KEY + '-new-task' : FAB_POSITION_KEY;
+    function fabPositionKey(area) {
+      var resolved = area || WBS_COMPAT.findConversationArea(document);
+      return resolved && resolved.kind === 'new-task' ? FAB_POSITION_KEY + '-new-task' : FAB_POSITION_KEY;
     }
 
-    function readFabBottom() {
+    function readFabBottom(area) {
       try {
-        var key = fabPositionKey();
+        var key = fabPositionKey(area);
         var raw = localStorage.getItem(key);
         var value = Number(raw);
         if (raw !== null && raw !== '' && isFinite(value)) return value;
@@ -8113,14 +8183,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       } catch (_) { return null; }
     }
 
-    function readFabAnchorNode() {
-      var area = WBS_COMPAT.findConversationArea(document);
-      return area && area.element;
+    function readFabAnchorNode(area) {
+      var resolved = area || WBS_COMPAT.findConversationArea(document);
+      return resolved && resolved.element;
     }
 
-    function fabAnchorOffsets() {
-      var area = WBS_COMPAT.findConversationArea(document);
-      var rect = area && area.rect;
+    function fabAnchorOffsets(area) {
+      var resolved = area || WBS_COMPAT.findConversationArea(document);
+      var rect = resolved && resolved.rect;
       if (!rect) return { right:FAB_EDGE_GAP, bottom:FAB_EDGE_GAP };
       return {
         right: Math.max(FAB_EDGE_GAP, Math.round(window.innerWidth - rect.right) + FAB_EDGE_GAP),
@@ -8128,25 +8198,25 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       };
     }
 
-    function clampFabBottom(bottom, height) {
-      var floor = fabAnchorOffsets().bottom;
-      var area = WBS_COMPAT.findConversationArea(document);
-      var max = Math.max(floor, window.innerHeight - (area && area.rect ? area.rect.top : 0) - height - FAB_EDGE_GAP);
+    function clampFabBottom(bottom, height, area) {
+      var resolved = area || WBS_COMPAT.findConversationArea(document);
+      var floor = fabAnchorOffsets(resolved).bottom;
+      var max = Math.max(floor, window.innerHeight - (resolved && resolved.rect ? resolved.rect.top : 0) - height - FAB_EDGE_GAP);
       return Math.max(floor, Math.min(max, Number(bottom) || floor));
     }
 
-    function clampFabRight(right, width) {
-      var floor = fabAnchorOffsets().right;
-      var area = WBS_COMPAT.findConversationArea(document);
-      var max = Math.max(floor, window.innerWidth - (area && area.rect ? area.rect.left : 0) - width - FAB_EDGE_GAP);
+    function clampFabRight(right, width, area) {
+      var resolved = area || WBS_COMPAT.findConversationArea(document);
+      var floor = fabAnchorOffsets(resolved).right;
+      var max = Math.max(floor, window.innerWidth - (resolved && resolved.rect ? resolved.rect.left : 0) - width - FAB_EDGE_GAP);
       return Math.max(floor, Math.min(max, Number(right) || floor));
     }
 
-    function applyFabPosition(fab, right, bottom) {
+    function applyFabPosition(fab, right, bottom, area) {
       if (!fab) return;
       var rect = fab.getBoundingClientRect();
-      var nextRight = clampFabRight(right, rect.width || 52);
-      var nextBottom = clampFabBottom(bottom, rect.height || 32);
+      var nextRight = clampFabRight(right, rect.width || 52, area);
+      var nextBottom = clampFabBottom(bottom, rect.height || 32, area);
       fab.style.position = 'fixed';
       fab.style.left = 'auto';
       fab.style.top = 'auto';
@@ -8169,8 +8239,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var fabAnchorObserver = null;
     var fabLayoutObserver = null;
     var fabObservedNodes = [];
-    function ensureFabAnchorObserver() {
-      var nodes = [], anchor = readFabAnchorNode();
+    function ensureFabAnchorObserver(area) {
+      var nodes = [], anchor = readFabAnchorNode(area);
       var seeds = [anchor].concat(Array.from(document.querySelectorAll('.detail-panel-container')));
       seeds.forEach(function (seed) {
         for (var node = seed; node && node !== document.body; node = node.parentElement) {
@@ -8205,8 +8275,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     function positionFab() {
       var fab = root.querySelector('.wbs-fab');
       if (!fab) return;
-      ensureFabAnchorObserver();
+      // 一次解析会话区几何并复用到底：findConversationArea 会沿祖先链读取计算样式与布局，
+      // 原先一次定位调用 6 次（issue #60：滚动/滚动触发的 onDomChange 强制布局尖峰）。
       var area = WBS_COMPAT.findConversationArea(document);
+      ensureFabAnchorObserver(area);
       // 只有「会话区已挂载、却被整块遮住」（全屏文件/产物预览）才隐藏机器人。
       // 1.2.21 把「没有会话区」也算成遮挡，于是首页（.wb-home-page）、设置、登录页
       // 一律不显示机器人，必须切进任务才出现；更新前是常显的（issue #524）。
@@ -8217,9 +8289,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (changed && fabQuietMode) fabQuietMode.wake();
       if (areaHidden || fab.classList.contains('hidden')) return;
       if (fabDrag) return;
-      var anchor = fabAnchorOffsets();
-      var saved = readFabBottom();
-      applyFabPosition(fab, anchor.right, saved == null ? anchor.bottom : saved);
+      var anchor = fabAnchorOffsets(area);
+      var saved = readFabBottom(area);
+      applyFabPosition(fab, anchor.right, saved == null ? anchor.bottom : saved, area);
     }
     setBuildTimeout(scheduleFabPos, 600); // 首屏定位
 
@@ -8232,7 +8304,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     //     覆盖 iframe 内部文档自带的黑底（跨域 iframe 无法注入内部，仅靠元素级 CSS）。
     var WIDGET_IFRAME_STYLE_ID = 'wbs-iframe-transparent';
     function fixWidgetIframeBg() {
-      if (!alive) return;
+      if (!alive || document.hidden) return;
       try {
         var h = document.documentElement;
         var dark = h && (h.getAttribute('data-theme') === 'dark' || h.classList.contains('cb-dark'));
@@ -9293,6 +9365,22 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     });
     var panel = root.querySelector('.wbs-panel');
     var body = root.querySelector('.wbs-body');
+    // issue #60：切页/滚动/拖拽期间临时关闭面板毛玻璃（避免整块 720×650 模糊逐帧重算），交互停止后恢复。
+    var panelBlurTimer = null;
+    function markPanelInteracting(ms) {
+      if (!panel) return;
+      panel.classList.add('wbs-panel--interacting');
+      if (panelBlurTimer) clearTimeout(panelBlurTimer);
+      panelBlurTimer = setTimeout(function () {
+        panelBlurTimer = null;
+        if (panel) panel.classList.remove('wbs-panel--interacting');
+      }, ms || 160);
+    }
+    listen(panel, 'scroll', function () { markPanelInteracting(140); }, { capture: true, passive: true });
+    registerDisposer(function () {
+      if (panelBlurTimer) { clearTimeout(panelBlurTimer); panelBlurTimer = null; }
+      if (panel) panel.classList.remove('wbs-panel--interacting');
+    });
     // 面板高度：默认保持 650px，用户拖动顶部把手后才改变并持久化。
     // 双击/Home 恢复默认，避免升级后强行改变现有用户看到的界面。
     var PANEL_DEFAULT_HEIGHT = 650;
@@ -12609,6 +12697,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // ===== Tab 切换 =====
     function switchTab(name) {
       if (typeof closeAccountNotePopover === 'function') closeAccountNotePopover();
+      if (typeof markPanelInteracting === 'function') markPanelInteracting(180);
       var tabs = root.querySelectorAll('.wbs-tab');
       var panes = root.querySelectorAll('.wbs-pane');
       for (var i = 0; i < tabs.length; i++) tabs[i].classList.toggle('active', tabs[i].getAttribute('data-tab') === name);
@@ -13351,7 +13440,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       loadAgentInfo();
       loadAutomationDiscovery();
       automationPane.__wbsRefreshDiscovery = loadAutomationDiscovery;
-      automationState.pollTimer = setInterval(load, 2500);
+      // 仅当前面板打开且自动化页激活时轮询；隐藏页不再每 2.5s 请求并重建列表（issue #60）。
+      automationState.pollTimer = setInterval(function () {
+        if (!alive || document.hidden || !state.open || !automationPane || !automationPane.classList.contains('active')) return;
+        load();
+      }, 2500);
     }
 
     // ===== 会话 pane（构建：账号/时间筛选 + 按空间分组[默认2条/展开全部] + 刷新 + 批量操作[迁移/删除]）=====
@@ -18074,7 +18167,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       applyAvatar();
     });
     function applyAvatar() {
-      if (CAPS.nativeComposer || !avatarLibrary) return;
+      if (CAPS.nativeComposer || !avatarLibrary || document.hidden) return;
       var saved = avatarLibrary.snapshot();
       var customList = root.querySelector('#wbs-avatar-custom-list');
       if (customList) {
@@ -18648,6 +18741,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       controllerIdleAt: 0,
       sessionRoot: null,
       observer: null,
+      mutTimer: null,
       settleTimer: null,
       heartbeat: null,
       activeMessage: null,
@@ -18875,6 +18969,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     function acResetState() {
       var c = acCtx;
       c.generation++;
+      if (c.mutTimer) { clearTimeout(c.mutTimer); c.mutTimer = null; }
       if (c.settleTimer) { clearTimeout(c.settleTimer); c.settleTimer = null; }
       if (c.observer) { try { c.observer.disconnect(); } catch (e) {} c.observer = null; }
       if (Array.isArray(c.controllerUnsubs)) {
@@ -19987,7 +20082,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       c.baselineAssistantKey = acAssistantMsgId(stat.content) || '';
       c.awaitingNewReply = true;
       c.sessionSig = acSessionSig(sessionRoot);
-      c.observer = new MutationObserver(function () { try { acOnMutation(); } catch (e) {} });
+      // issue #60：流式输出/虚拟列表增删会持续触发 mutation，合并 120ms 再快照，避免每次变更全量扫描。
+      c.observer = new MutationObserver(function () {
+        if (c.mutTimer) return;
+        c.mutTimer = setTimeout(function () {
+          c.mutTimer = null;
+          if (!alive) return;
+          try { acOnMutation(); } catch (e) {}
+        }, 120);
+      });
       c.observer.observe(sessionRoot, { childList: true, subtree: true, characterData: true });
       acLog('monitor-start', { count: c.lastMsgCount, gen: gen, sig: c.sessionSig });
       acLog('baseline-established', { awaitingNewReply: true });
@@ -19995,6 +20098,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
     function acStopLegacyMonitor() {
       var c = acCtx;
+      if (c.mutTimer) { clearTimeout(c.mutTimer); c.mutTimer = null; }
       if (c.settleTimer) { clearTimeout(c.settleTimer); c.settleTimer = null; }
       if (c.observer) { try { c.observer.disconnect(); } catch (e) {} c.observer = null; }
       if (Array.isArray(c.controllerUnsubs)) {
@@ -21053,14 +21157,38 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     });
 
     /* —— 弹窗自动点允许（兜底，默认关）—— */
+    // issue #60：虚拟列表滚动会在消息列表内产生海量 class/style/节点变化。消息列表内的变更
+    // 只有落在审批/确认弹窗语义节点上才入队扫描；列表外保持原有监听范围，避免漏点。
+    var ND_APPROVAL_SELECTOR = '[role="dialog"],[role="alertdialog"],[class*="_dialog_"],[class*="_modal_"],[class*="_permission_"],[class*="_confirm_"],[class*="_decision_"],[class*="_approval_"],[class*="_question_"],[class*="_ask_"],[class*="permission-dialog"],[class*="confirm-dialog"],[class*="decision-dialog"],[class*="approval"],[class*="permission"],[class*="confirm"],[class*="intercept"],[class*="Intercept"]';
+    function ndIsApprovalRelatedMutation(node) {
+      if (!node || node.nodeType !== 1) return false;
+      try {
+        var list = node.closest && node.closest('.cr-message-list,[class*="message-list"],[class*="messageList"],.cr-message-list__content');
+        if (!list) return true;
+        if (node.closest && node.closest(ND_APPROVAL_SELECTOR)) return true;
+        if (node.matches && node.matches(ND_APPROVAL_SELECTOR)) return true;
+        if (node.querySelector && node.querySelector(ND_APPROVAL_SELECTOR)) return true;
+        return false;
+      } catch (_) { return false; }
+    }
     function startNoDisturbAutoApprove() {
       if (ndAutoObserver) return;
       var doc = (window && window.document) || document;
       if (!doc || !doc.body) return;
       ndScanRoots = [];
       ndAutoObserver = new MutationObserver(function (records) {
-        for (var i = 0; i < records.length; i++) ndQueueScanRoot(records[i].target);
-        scheduleNdScan();
+        for (var i = 0; i < records.length; i++) {
+          var rec = records[i];
+          if (rec.type === 'attributes') {
+            if (ndIsApprovalRelatedMutation(rec.target)) ndQueueScanRoot(rec.target);
+            continue;
+          }
+          var added = rec.addedNodes || [];
+          for (var j = 0; j < added.length; j++) {
+            if (ndIsApprovalRelatedMutation(added[j])) ndQueueScanRoot(added[j]);
+          }
+        }
+        if (ndScanRoots.length) scheduleNdScan();
       });
       ndAutoObserver.observe(doc.body, {
         childList: true,
@@ -23514,7 +23642,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     debugPanel.style.cssText = 'display:none;position:fixed;right:8px;top:8px;z-index:2147483647;background:rgba(0,0,0,.86);color:#fff;font:11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;padding:9px 12px;border-radius:6px;max-width:420px;white-space:pre-wrap;box-shadow:0 6px 18px rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.1);';
     mountPersistentOverlay(debugPanel);
     function updateDebugPanel() {
-      if (!alive) return;
+      if (!alive || debugPanel.style.display !== 'block') return;
       try {
         var sd = window.__wbsDiag.sendInfo, ed = window.__wbsDiag.composerInfo;
         var should = window.__wbsDiag.shouldShowStash();
@@ -24018,13 +24146,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       m.addEventListener('mousemove', onMenuMousemove);
     }
 
-    function hasAddedNodes(records) {
-      for (var i = 0; i < records.length; i++) {
-        if (records[i].type === 'childList' && records[i].addedNodes.length) return true;
-      }
-      return false;
-    }
-
     function attachGlobalEvents() {
       ensureMenu();
       bindMenuEvents();
@@ -24033,11 +24154,25 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       window.addEventListener('resize', closeMenu);
       document.addEventListener('scroll', closeMenu, true);
       bodyObserver = new MutationObserver(function (records) {
-        if (scanQueued || !hasAddedNodes(records)) return;
+        if (scanQueued) return;
+        var added = [];
+        for (var i = 0; i < records.length; i++) {
+          var rec = records[i];
+          if (rec.type !== 'childList' || !rec.addedNodes.length) continue;
+          for (var j = 0; j < rec.addedNodes.length; j++) {
+            var node = rec.addedNodes[j];
+            if (node.nodeType !== 1) continue;
+            // 只关心 WorkDaddy 自身作用域内新增的节点；虚拟列表滚动产生的海量宿主节点直接跳过（issue #60）。
+            if (node.matches && node.matches(SCOPE)) { added.push(node); continue; }
+            if (node.closest && node.closest(SCOPE)) { added.push(node); continue; }
+            if (node.querySelector && node.querySelector(SCOPE)) { added.push(node); continue; }
+          }
+        }
+        if (!added.length) return;
         scanQueued = true;
         Promise.resolve().then(function () {
           scanQueued = false;
-          try { attach(document); } catch (e) {}
+          for (var k = 0; k < added.length; k++) { try { attach(added[k]); } catch (e) {} }
         });
       });
       bodyObserver.observe(document.body, { childList: true, subtree: true });
@@ -24199,7 +24334,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     'html.cb-dark .wbs-session-usage-popover,html[data-theme="dark"] .wbs-session-usage-popover,body[data-vscode-theme-name*="dark" i] .wbs-session-usage-popover{background:color-mix(in srgb,var(--wb-bg-popover,#202126) 92%,transparent);color:var(--wb-color-text-primary,#f2f3f5);box-shadow:0 8px 22px rgba(0,0,0,.32)}',
     'html[data-wbs-theme-id="nebula"] .wbs-session-usage-copy:hover,html[data-wbs-theme-id="nebula"] .wbs-session-usage-copy:focus-visible{background:color-mix(in srgb,var(--wb-bg-popover,#1a1729) 88%,transparent);color:var(--wb-color-text-primary,#e8e5ff);box-shadow:0 3px 12px rgba(0,0,0,.32);backdrop-filter:blur(12px) saturate(1.12);-webkit-backdrop-filter:blur(12px) saturate(1.12)}',
     'html[data-wbs-theme-id="nebula"] .wbs-session-usage-popover{background:var(--wbs-glass-popover,color-mix(in srgb,var(--wb-bg-popover,#111113) 72%,transparent)) !important;backdrop-filter:blur(12px) saturate(1.15);-webkit-backdrop-filter:blur(12px) saturate(1.15);text-shadow:0 1px 2px rgba(0,0,0,.65),0 0 6px rgba(0,0,0,.3)}html[data-wbs-theme-id="nebula"] .wbs-session-usage-summary{background:var(--wbs-glass-reading,color-mix(in srgb,var(--wb-bg-primary,#0a0a0a) 59%,transparent)) !important;padding:1px 8px !important;min-height:26px !important;backdrop-filter:blur(10px) saturate(1.15);-webkit-backdrop-filter:blur(10px) saturate(1.15);border-radius:13px !important;font-size:12px;line-height:16px}html[data-wbs-theme-id="nebula"] .wbs-session-usage-copy{height:24px !important;min-width:24px !important;padding:0 6px !important}html[data-wbs-theme-id="nebula"] .wbs-model-quota-card{background:var(--wbs-glass-card,color-mix(in srgb,var(--wb-bg-primary,#0a0a0a) 62%,transparent));backdrop-filter:blur(12px) saturate(1.15);-webkit-backdrop-filter:blur(12px) saturate(1.15)}',
-    'html[data-wbs-theme-id="nebula"] .wbs-panel{background:color-mix(in srgb,#0a0a0a 60%,transparent) !important;backdrop-filter:blur(12px) saturate(1.15) !important;-webkit-backdrop-filter:blur(12px) saturate(1.15) !important;color-scheme:dark !important}html[data-wbs-theme-id="nebula"] :is(.wbs-status-popover,.wbs-modal){background:var(--wbs-glass-popover,color-mix(in srgb,var(--wb-bg-popover,#111113) 72%,transparent)) !important;backdrop-filter:blur(12px) saturate(1.15) !important;-webkit-backdrop-filter:blur(12px) saturate(1.15) !important;color-scheme:dark !important}html[data-wbs-theme-id="nebula"] .wbs-credit-summary-popover{background:var(--wb-bg-primary,#131316) !important;color:var(--wb-color-text-primary,#e6e6e9) !important;border-color:var(--wb-border-default,#2c2c33) !important;color-scheme:dark !important}html[data-wbs-theme-id="nebula"] .wbs-pcard{background:color-mix(in srgb,#0a0a0a 18%,transparent) !important;backdrop-filter:none !important;-webkit-backdrop-filter:none !important;border:1px solid rgba(255,255,255,.10) !important;box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}html[data-wbs-theme-id="nebula"] :is(.wbs-panel,.wbs-status-popover,.wbs-credit-summary-popover,.wbs-modal,.wbs-root) :is(input[type="text"],input[type="number"],input[type="time"],input[type="datetime-local"],input[type="search"],textarea){color-scheme:dark !important;background:var(--wbs-glass-card,#18181d) !important;color:var(--wb-color-text-primary,#f2f2f4) !important;border-color:var(--wb-border-subtle,rgba(255,255,255,.18)) !important}html[data-wbs-theme-id="nebula"] .wbs-select-trigger{background:var(--wbs-glass-card,#18181d) !important;border-width:1px !important;border-style:solid !important;border-color:var(--wb-border-subtle,rgba(255,255,255,.18)) !important;border-radius:8px !important;padding:6px 24px 6px 9px !important;min-height:32px;color:var(--wb-color-text-primary,#f2f2f4) !important;box-shadow:inset 0 1px 0 rgba(255,255,255,.06);backdrop-filter:blur(12px) saturate(1.15);-webkit-backdrop-filter:blur(12px) saturate(1.15)}html[data-wbs-theme-id="nebula"] .wbs-select-menu{background:var(--wbs-glass-popover,color-mix(in srgb,var(--wb-bg-popover,#111113) 72%,transparent)) !important;border-color:var(--wb-border-subtle,rgba(255,255,255,.18)) !important;color:var(--wb-color-text-primary,#f2f2f4);box-shadow:0 16px 44px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.1)}html[data-wbs-theme-id="nebula"] .wbs-select-option.is-active{background:color-mix(in srgb,var(--wb-color-accent-brand,#00C29A) 18%,transparent)}html[data-wbs-theme-id="nebula"] .wbs-select-option.is-selected{color:var(--wb-color-accent-brand,#00C29A)}html[data-wbs-theme-id="nebula"] .wbs-select-check{color:var(--wb-color-accent-brand,#00C29A)}',
+    'html[data-wbs-theme-id="nebula"] .wbs-panel{background:transparent !important;color-scheme:dark !important}html[data-wbs-theme-id="nebula"] .wbs-panel::before{background:color-mix(in srgb,#0a0a0a 60%,transparent) !important;backdrop-filter:blur(12px) saturate(1.15) !important;-webkit-backdrop-filter:blur(12px) saturate(1.15) !important}html[data-wbs-theme-id="nebula"] :is(.wbs-status-popover,.wbs-modal){background:var(--wbs-glass-popover,color-mix(in srgb,var(--wb-bg-popover,#111113) 72%,transparent)) !important;backdrop-filter:blur(12px) saturate(1.15) !important;-webkit-backdrop-filter:blur(12px) saturate(1.15) !important;color-scheme:dark !important}html[data-wbs-theme-id="nebula"] .wbs-credit-summary-popover{background:var(--wb-bg-primary,#131316) !important;color:var(--wb-color-text-primary,#e6e6e9) !important;border-color:var(--wb-border-default,#2c2c33) !important;color-scheme:dark !important}html[data-wbs-theme-id="nebula"] .wbs-pcard{background:color-mix(in srgb,#0a0a0a 18%,transparent) !important;backdrop-filter:none !important;-webkit-backdrop-filter:none !important;border:1px solid rgba(255,255,255,.10) !important;box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}html[data-wbs-theme-id="nebula"] :is(.wbs-panel,.wbs-status-popover,.wbs-credit-summary-popover,.wbs-modal,.wbs-root) :is(input[type="text"],input[type="number"],input[type="time"],input[type="datetime-local"],input[type="search"],textarea){color-scheme:dark !important;background:var(--wbs-glass-card,#18181d) !important;color:var(--wb-color-text-primary,#f2f2f4) !important;border-color:var(--wb-border-subtle,rgba(255,255,255,.18)) !important}html[data-wbs-theme-id="nebula"] .wbs-select-trigger{background:var(--wbs-glass-card,#18181d) !important;border-width:1px !important;border-style:solid !important;border-color:var(--wb-border-subtle,rgba(255,255,255,.18)) !important;border-radius:8px !important;padding:6px 24px 6px 9px !important;min-height:32px;color:var(--wb-color-text-primary,#f2f2f4) !important;box-shadow:inset 0 1px 0 rgba(255,255,255,.06);backdrop-filter:none !important;-webkit-backdrop-filter:none !important}html[data-wbs-theme-id="nebula"] .wbs-select-menu{background:var(--wbs-glass-popover,color-mix(in srgb,var(--wb-bg-popover,#111113) 72%,transparent)) !important;border-color:var(--wb-border-subtle,rgba(255,255,255,.18)) !important;color:var(--wb-color-text-primary,#f2f2f4);box-shadow:0 16px 44px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.1)}html[data-wbs-theme-id="nebula"] .wbs-select-option.is-active{background:color-mix(in srgb,var(--wb-color-accent-brand,#00C29A) 18%,transparent)}html[data-wbs-theme-id="nebula"] .wbs-select-option.is-selected{color:var(--wb-color-accent-brand,#00C29A)}html[data-wbs-theme-id="nebula"] .wbs-select-check{color:var(--wb-color-accent-brand,#00C29A)}',
     '@media(max-width:620px){.wbs-session-usage-summary{padding-left:0;padding-right:0}.wbs-session-usage-main{gap:9px}.wbs-session-usage-popover{width:calc(100vw - 16px)}}',
     '.wbs-daily-rings,.wbs-status-popover{--wbs-ring-growth:var(--wb-button-primary-bg);--wbs-ring-rewards:var(--wb-button-primary-bg);--wbs-ring-cat:var(--wb-button-primary-bg);--wbs-tip-credit:var(--wb-button-primary-bg);--wbs-liquid-fill:var(--wb-button-primary-bg);--wbs-liquid-bg:color-mix(in srgb,var(--wb-button-primary-bg) 12%,var(--wb-bg-secondary,#f6f7f8));--wbs-liquid-ink:color-mix(in srgb,var(--wb-button-primary-bg) 72%,var(--wb-color-text-primary,#1f1f1f))}',
     '.wbs-root.wbs-no-stash .wbs-stash-inline{display:none !important}',
@@ -24264,8 +24399,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-health-status.running{color:#2369a8;background:rgba(77,163,255,.14)}.wbs-health-status.blocked{color:#9a5b00;background:rgba(255,176,58,.18)}.wbs-health-status.error{color:#a52828;background:rgba(239,98,98,.16)}.wbs-health-status.suspected{color:#9a4d0a;background:rgba(240,138,60,.17)}.wbs-health-status.stopped{color:var(--wb-color-text-secondary,#666)}',
     'html.cb-dark .wbs-health-status.running,html[data-theme="dark"] .wbs-health-status.running{color:#b9dcff;background:rgba(77,163,255,.22)}html.cb-dark .wbs-health-status.blocked,html[data-theme="dark"] .wbs-health-status.blocked{color:#ffd58d;background:rgba(255,176,58,.24)}html.cb-dark .wbs-health-status.error,html[data-theme="dark"] .wbs-health-status.error{color:#ffb3b3;background:rgba(239,98,98,.25)}html.cb-dark .wbs-health-status.suspected,html[data-theme="dark"] .wbs-health-status.suspected{color:#ffc18d;background:rgba(240,138,60,.24)}',
     /* 休眠状态仍由天线顶部圆点提示。 */
-    '@keyframes wbs-sleep-pulse{0%,100%{box-shadow:0 0 5px 1px rgba(46,229,157,.6)}50%{box-shadow:0 0 13px 4px rgba(46,229,157,.95)}}',
-    '@keyframes wbs-sleep-pulse-amber{0%,100%{box-shadow:0 0 5px 1px rgba(255,176,58,.6)}50%{box-shadow:0 0 13px 4px rgba(255,176,58,.95)}}',
+    '@keyframes wbs-sleep-pulse{0%,100%{opacity:.62}50%{opacity:1}}',
+    '@keyframes wbs-sleep-pulse-amber{0%,100%{opacity:.62}50%{opacity:1}}',
     '.wbs-fab.hidden,.wbs-fab.is-area-hidden{display:none}',
     '.wbs-fab .click{position:relative;transition:transform .22s cubic-bezier(.22,1,.36,1)}',
     '.wbs-fab .click > span:not(.wbs-fab-antenna){display:none}',
@@ -24307,7 +24442,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-fab.is-quiet .wbs-fab-health-dot{visibility:hidden}',
     '.wbs-fab.is-quiet .wbs-fab-antenna,.wbs-fab.is-quiet .wbs-fab-antenna-dot{visibility:hidden}',
     '.wbs-fab .button:focus-visible{outline:3px solid var(--wb-accent-blue,#4f86ff);outline-offset:5px}',
-    '@media(prefers-reduced-motion:reduce){.wbs-fab,.wbs-fab .click{transition:none!important}.wbs-fab .eye,.wbs-fab .wbs-robot-cutout{animation:none!important;transition:none!important}}',
+    '@media(prefers-reduced-motion:reduce){.wbs-fab,.wbs-fab .click{transition:none!important}.wbs-fab .eye,.wbs-fab .wbs-robot-cutout{animation:none!important;transition:none!important}#wbs-fab-sleep-light{animation:none!important}}',
     '.wbs-fab.is-dragging{cursor:grabbing;transition:none !important}',
     '.wbs-fab.is-dragging .click{transition:none}',
     '.wbs-fab.is-dragging .button{cursor:grabbing}',
@@ -24315,17 +24450,23 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     /* 面板：毛玻璃主题（半透明 + 模糊，背景图透出） */
     // 毛玻璃让官方按钮底色透明；面板内的选中态、开关和操作按钮仍需深色主题的对比色。
     'html[data-wbs-theme-id="nebula"] .wbs-panel,html[data-wbs-theme-id="nebula"] .wbs-modal,html[data-wbs-theme-id="nebula"] .wbs-account-note-popover,html[data-wbs-theme-id="nebula"] .wbs-status-popover,html[data-wbs-theme-id="nebula"] .wbs-credit-rotation-notice{--wb-button-primary-bg:var(--wb-palette-white-90);--wb-button-primary-fg:var(--wb-bg-primary)}',
-    '.wbs-panel{position:absolute;right:0;bottom:0;width:720px;max-width:94vw;height:650px;min-height:400px;max-height:calc(100vh - 80px);background:color-mix(in srgb,var(--wb-bg-popover,#fff) 72%,transparent);border:1px solid var(--wb-border-subtle,#f0f0f0);border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.28);display:none;flex-direction:column;overflow:hidden;contain:layout paint style;backdrop-filter:blur(28px) saturate(1.25);-webkit-backdrop-filter:blur(28px) saturate(1.25);-webkit-app-region:no-drag}',
+    // 毛玻璃单层化（issue #60）：背景与 backdrop-filter 独立到 ::before，内容层重绘不再触发整块模糊重算；
+    // 子元素（卡片/开关/下拉触发器）不再嵌套 backdrop-filter，改用半透明底色 + 内高光模拟玻璃。
+    '.wbs-panel{position:absolute;right:0;bottom:0;width:720px;max-width:94vw;height:650px;min-height:400px;max-height:calc(100vh - 80px);background:transparent;border:1px solid var(--wb-border-subtle,#f0f0f0);border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.28);display:none;flex-direction:column;overflow:hidden;contain:layout paint style;isolation:isolate;-webkit-app-region:no-drag}',
+    '.wbs-panel::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;background:color-mix(in srgb,var(--wb-bg-popover,#fff) 80%,transparent);backdrop-filter:blur(14px) saturate(1.15);-webkit-backdrop-filter:blur(14px) saturate(1.15);pointer-events:none}',
+    /* 切页/滚动/拖拽期间临时关闭面板模糊，交互结束再恢复（避免整块 720×650 模糊逐帧重算） */
+    '.wbs-panel.wbs-panel--interacting::before{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}',
     '.wbs-panel.show{display:flex}',
     /* 拖拽调整高度时临时关闭毛玻璃：CodeBuddy 的 IDE 背景更重，逐帧重绘 backdrop-filter 是拉伸掉帧的主因 */
     '.wbs-panel.is-resizing{will-change:height}',
+    '.wbs-panel.is-resizing::before{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}',
     '.wbs-resize-handle{position:absolute;top:0;left:14px;right:14px;z-index:6;height:10px;display:flex;align-items:flex-start;justify-content:center;padding-top:2px;border:0;background:transparent;cursor:ns-resize;touch-action:none;outline:none;-webkit-app-region:no-drag}',
     '.wbs-resize-handle::before{content:"";display:block;width:38px;height:3px;border-radius:999px;background:var(--wb-border-strong,#c8ccd2);opacity:0;transition:opacity .15s ease,background-color .15s ease}',
     '.wbs-resize-handle:hover::before,.wbs-resize-handle:focus-visible::before,.wbs-resize-handle.is-dragging::before{opacity:.72}',
     '.wbs-panel:hover .wbs-resize-handle::before{opacity:.32}',
     '.wbs-resize-handle:focus-visible{box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--wb-accent-blue,#4f86ff) 45%,transparent);border-radius:8px}',
     '.wbs-root.wbs-panel-light,[data-wbs-appearance="light"],.wbs-credit-summary-popover[data-wbs-profile^="codebuddy-"]{color-scheme:light;--wb-bg-primary:#fff;--wb-bg-secondary:#fff;--wb-bg-tertiary:#f2f2f2;--wb-bg-popover:#fff;--wb-bg-input:#fff;--wb-bg-hover:#f5f5f5;--wb-bg-active:#eee;--wb-border-subtle:#f0f0f0;--wb-border-default:#e5e5e5;--wb-border-hover:#ccc;--wb-border-strong:#ccc;--wb-color-text-primary:#1f1f1f;--wb-color-text-secondary:#666;--wb-color-text-tertiary:#999;--wb-icon-secondary:#666;--wb-icon-tertiary:#999;--wb-button-primary-bg:#1f1f1f;--wb-button-primary-fg:#fff;--wb-button-primary-bg-hover:#333;--wb-button-primary-bg-disabled:#eee;--wb-button-primary-fg-disabled:#999}',
-    '.wbs-panel-light .wbs-panel{background:var(--wb-bg-popover);color:var(--wb-color-text-primary)}',
+    '.wbs-panel-light .wbs-panel::before{background:var(--wb-bg-popover)}.wbs-panel-light .wbs-panel{color:var(--wb-color-text-primary)}',
     // CodeBuddy 的面板跟随官方浅色/深色；原生深色下必须在根节点同层覆盖
     // 组件变量，否则宿主的深色文字规则会落在浅色面板上，形成白底浅字。
     ':is(html.cb-dark,html[data-theme="dark"],body[data-vscode-theme-name*="dark" i],body[data-vscode-theme-name*="night" i]) :is(.wbs-root[data-wbs-profile="codebuddy-cn"],.wbs-root[data-wbs-profile="codebuddy-intl"]){color-scheme:dark;--wb-bg-primary:#0a0a0c;--wb-bg-secondary:#131316;--wb-bg-tertiary:#1b1b20;--wb-bg-popover:#131316;--wb-bg-input:#131316;--wb-bg-hover:color-mix(in srgb,#ffffff 7%,transparent);--wb-bg-active:color-mix(in srgb,#ffffff 10%,transparent);--wb-border-subtle:#202025;--wb-border-default:color-mix(in srgb,#ffffff 13%,transparent);--wb-border-hover:color-mix(in srgb,#ffffff 22%,transparent);--wb-border-strong:#2c2c33;--wb-color-text-primary:#e6e6e9;--wb-color-text-secondary:rgba(230,230,233,.72);--wb-color-text-tertiary:rgba(230,230,233,.55);--wb-icon-secondary:rgba(230,230,233,.72);--wb-icon-tertiary:rgba(230,230,233,.55);--wb-button-primary-bg:rgba(255,255,255,.92);--wb-button-primary-fg:#0a0a0c;--wb-button-primary-bg-hover:rgba(255,255,255,.8);--wb-button-primary-bg-disabled:rgba(230,230,233,.18);--wb-button-primary-fg-disabled:rgba(230,230,233,.42)}',
@@ -24501,7 +24642,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-robot-option{position:relative;text-align:center;line-height:normal}.wbs-robot-option input{position:absolute;opacity:0;width:1px;height:1px}.wbs-robot-option:has(input:focus-visible){outline:2px solid var(--wb-icon-secondary);outline-offset:1px}',
     '.wbs-switch{position:relative;display:inline-block;width:36px;height:20px;flex-shrink:0;cursor:pointer}',
     '.wbs-switch input{opacity:0;width:0;height:0}',
-    '.wbs-switch-slider{position:absolute;inset:0;border-radius:20px;background:var(--wb-bg-tertiary,#e5e5e5);box-shadow:inset 0 0 0 1px var(--wb-border-default,#d0d0d0);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);transition:background .18s}',
+    '.wbs-switch-slider{position:absolute;inset:0;border-radius:20px;background:var(--wb-bg-tertiary,#e5e5e5);box-shadow:inset 0 0 0 1px var(--wb-border-default,#d0d0d0),inset 0 1px 0 rgba(255,255,255,.18);transition:background .18s}',
     '.wbs-switch-slider:before{content:"";position:absolute;width:16px;height:16px;left:2px;top:2px;border-radius:50%;background:var(--wb-color-text-secondary,#777);transition:transform .18s;box-shadow:0 1px 2px rgba(0,0,0,.2)}',
     '.wbs-switch input:checked + .wbs-switch-slider{background:var(--wb-button-primary-bg,#1f1f1f);box-shadow:inset 0 0 0 1px var(--wb-border-default,#d0d0d0)}',
     '.wbs-switch input:checked + .wbs-switch-slider:before{background:var(--wb-button-primary-fg,#fff);box-shadow:0 1px 3px rgba(0,0,0,.35)}',
@@ -24623,7 +24764,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-settings-copy strong{font-size:12px;color:var(--wb-color-text-primary,#1f1f1f);font-weight:650}',
     '.wbs-settings-copy span{font-size:11px;line-height:1.5;color:var(--wb-icon-tertiary,#999);white-space:normal;overflow-wrap:anywhere}',
     /* 分组卡片（主题/增强 tab） */
-    '.wbs-pcard{background:color-mix(in srgb,var(--wb-bg-secondary,#fff) 18%,transparent);border:1px solid var(--wb-border-subtle,#f0f0f0);border-radius:14px;padding:10px 12px;margin-bottom:8px;backdrop-filter:blur(16px) saturate(1.2);-webkit-backdrop-filter:blur(16px) saturate(1.2)}',
+    '.wbs-pcard{background:color-mix(in srgb,var(--wb-bg-secondary,#fff) 26%,transparent);border:1px solid var(--wb-border-subtle,#f0f0f0);border-radius:14px;padding:10px 12px;margin-bottom:8px;box-shadow:inset 0 1px 0 rgba(255,255,255,.14)}',
     '.wbs-pcard-title{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:var(--wb-color-text-primary,#1f1f1f);margin-bottom:8px}',
     '.wbs-pcard-sub{font-size:11px;color:var(--wb-icon-tertiary,#999);font-weight:400}',
     '.wbs-auto-card{display:flex;flex:1;flex-direction:column;min-height:0;margin-bottom:0}',
@@ -24703,7 +24844,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-sess-auto-all-switch{gap:6px;padding:0 6px 0 8px}',
     '.wbs-sess-auto-all.active .wbs-sess-auto-switch{background:var(--wb-button-primary-bg,#1f1f1f)}',
     '.wbs-sess-auto-all.active .wbs-sess-auto-switch span{transform:translateX(10px);background:var(--wb-button-primary-fg,#fff)}',
-    '.wbs-low-load .wbs-panel,.wbs-low-load .wbs-modal,.wbs-low-load .wbs-login-modal,.wbs-low-load .wbs-password-modal{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}.wbs-low-load *{animation:none!important;transition:none!important;scroll-behavior:auto!important}.wbs-low-load .wbs-bg-video,.wbs-low-load .wbs-video-wallpaper{display:none!important}',
+    '.wbs-low-load .wbs-panel,.wbs-low-load .wbs-panel::before,.wbs-low-load .wbs-modal,.wbs-low-load .wbs-login-modal,.wbs-low-load .wbs-password-modal{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}.wbs-low-load *{animation:none!important;transition:none!important;scroll-behavior:auto!important}.wbs-low-load .wbs-bg-video,.wbs-low-load .wbs-video-wallpaper{display:none!important}',
     // 低负载模式覆盖整页壁纸与玻璃：主题补丁多为高特异性 !important 规则，
     // 用 :not(#…) 提升选择器优先级，确保毛玻璃与动画真正关闭。
     'html[data-wbs-low-load="1"] body *:not(#__wbs_low_load_never__),html[data-wbs-low-load="1"] body *:not(#__wbs_low_load_never__)::before,html[data-wbs-low-load="1"] body *:not(#__wbs_low_load_never__)::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;animation:none!important;transition:none!important;scroll-behavior:auto!important}',
@@ -25039,7 +25180,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-wp.active{border-color:var(--wb-button-primary-bg,#1f1f1f)}',
     '.wbs-wp-thumb{aspect-ratio:3/2;background:var(--wb-bg-tertiary,#f0f0f0)}',
     '.wbs-wp-thumb img{width:100%;height:100%;object-fit:cover;display:block}',
-    '.wbs-wp-badge{position:absolute;top:4px;right:4px;min-width:18px;height:18px;padding:0 4px;border-radius:9px;background:rgba(0,0,0,.55);color:#fff;font-size:10px;font-weight:700;line-height:18px;text-align:center;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}',
+    '.wbs-wp-badge{position:absolute;top:4px;right:4px;min-width:18px;height:18px;padding:0 4px;border-radius:9px;background:rgba(0,0,0,.55);color:#fff;font-size:10px;font-weight:700;line-height:18px;text-align:center}',
     '.wbs-wp.active .wbs-wp-badge{background:#fff;color:#0a0a0a}',
     '.wbs-wp-loading{padding:20px 0;text-align:center;color:var(--wb-icon-tertiary,#999);font-size:12px;grid-column:1/-1}',
     '.wbs-wp.busy{opacity:.6;pointer-events:none}',

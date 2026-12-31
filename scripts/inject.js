@@ -4153,8 +4153,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       return id;
     }
     function setBuildInterval(fn, delay) {
+      var lastRunAt = 0;
       var id = setInterval(function () {
-        if (alive) fn();
+        if (!alive) return;
+        // 低负载模式下把高频后台轮询（<5s）统一降频到 5s，减少 DOM 扫描与接口请求。
+        if (delay < 5000 && typeof lowLoadEnabled === 'function' && lowLoadEnabled()) {
+          var now = Date.now();
+          if (now - lastRunAt < 5000) return;
+          lastRunAt = now;
+        }
+        fn();
       }, delay);
       buildIntervals.push(id);
       return id;
@@ -16549,7 +16557,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         ctxCapsule.title = parts.join('\n');
       }
       function refreshCtxOnly(force) {
-        if (!alive || (!force && document.hidden)) return;
+        if (!alive || (!force && (document.hidden || lowLoadEnabled()))) return;
         var sid = typeof acActiveConversationId === 'function' ? acActiveConversationId() : '';
         ctxLastSid = sid;
         if (!sid) {
@@ -16572,7 +16580,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         }).catch(function () {});
       }
       function refreshSumOnly(force) {
-        if (!alive || (!force && document.hidden)) return;
+        if (!alive || (!force && (document.hidden || lowLoadEnabled()))) return;
         api('/api/usage/summary?includeSubagents=1').then(function (d) {
           if (!alive || !d || !d.ok) return;
           ctxLastSumData = d;
@@ -16594,7 +16602,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         onTokenStats();
       });
       var ctxTimer = setInterval(function () {
-        if (!alive || document.hidden) return;
+        if (!alive || document.hidden || lowLoadEnabled()) return;
         var sid = typeof acActiveConversationId === 'function' ? acActiveConversationId() : '';
         if (sid !== ctxLastSid) refreshCtxOnly(false);
       }, 1500);
@@ -17721,7 +17729,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
     bindSessionDirtyMonitor();
     pollSessionDirtySidebar();
-    var sessionDirtySidebarTimer = setInterval(pollSessionDirtySidebar, 5000);
+    var sessionDirtySidebarTimer = setInterval(function () {
+      if (lowLoadEnabled()) return;
+      pollSessionDirtySidebar();
+    }, 5000);
     registerDisposer(function () {
       sessionDirtyDisposed = true;
       clearInterval(sessionDirtySidebarTimer);

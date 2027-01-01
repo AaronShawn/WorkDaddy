@@ -753,9 +753,12 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         触发器不再嵌套 backdrop-filter，切页/滚动/拖拽期间临时关闭模糊）、主页面滚动去掉每帧布局读取、
 //         body/下拉/免打扰/自动继续监听合并与过滤、隐藏或非激活页停止轮询、i18n 中文界面不挂载观察器；
 //         同步升级内置 Node 26.15.1 / ws 8.23.4 与前端库（React 19.3.1、DOMPurify 3.5.3、marked 18.4.5 等）。
+// 1.17.2：修复 issue #61——CodeBuddy projects/<workspace> 目录名由工作区路径生成、可能含空格，
+//         原先用会话 ID 的 validId 校验导致带空格工作区的会话大小全部显示 0 B 且原生转录/快照/
+//         复制/统计全部丢失；新增 validWorkspaceName 仅拒绝隐藏目录与控制字符/路径分隔符。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.17.1';
-const DAEMON_BUILD_ID = 'release-1.17.1-panel-perf-deps';
+const DAEMON_VERSION = '1.17.2';
+const DAEMON_BUILD_ID = 'release-1.17.2-space-workspace-sizes';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.

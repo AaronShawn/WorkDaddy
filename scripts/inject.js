@@ -3574,6 +3574,28 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '隐藏左下角消息中心铃铛的未读红点/数字，以及输入框上方的「扫码下载手机 App」横幅；消息仍可在消息中心查看': 'Hide the unread badge on the bottom-left message bell and the "Download Mobile App" banner above the input; messages remain accessible in Message Center',
     '已隐藏消息红点与手机 App 引导横幅': 'Notification dot and mobile App banner hidden',
     '已恢复消息红点与手机 App 引导横幅': 'Notification dot and mobile App banner restored',
+    '客户端自动更新': 'Client auto-update',
+    '把客户端的更新检查地址指向不可达地址并由 WorkDaddy 持续拦截，客户端将一直按「无更新」处理，不影响登录与对话；关闭后自动恢复原更新源': 'Points the client update check to an unreachable address and keeps it intercepted by WorkDaddy; the client always sees "no updates" without affecting login or chat, and the original update source is restored when turned off',
+    '已拦截更新检查，原更新源已备份': 'Update checks intercepted; original source backed up',
+    '更新检查正常': 'Update checks normal',
+    '未检测到该客户端的数据目录': 'Client data directory not found',
+    'WorkBuddy（国内版）': 'WorkBuddy (CN)',
+    'WorkBuddy AI': 'WorkBuddy AI',
+    'WorkBuddy Code（CodeBuddy）': 'WorkBuddy Code (CodeBuddy)',
+    '禁用': 'Disable',
+    '已禁用客户端自动更新': 'Client auto-update disabled',
+    '已恢复客户端自动更新': 'Client auto-update restored',
+    '额度窗口锚定': 'Quota window anchoring',
+    '参数必须是包含 key 与 enabled 的对象': 'Request body must include key and enabled',
+    '未知的客户端更新目标': 'Unknown client update target',
+    '时刻格式必须是 HH:MM': 'Time must be in HH:MM format',
+    '免费模型额度是 24 小时滚动窗口：几点把额度用满，第二天几点恢复。设置目标恢复时刻，到点提醒你用满额度，让新额度固定落在想要的时间': 'Free-model quota uses a 24-hour rolling window: whenever you exhaust it is when it resets the next day. Set a target reset time and get a reminder to exhaust the quota on schedule so fresh quota lands exactly when you want',
+    '目标恢复时刻': 'Target reset time',
+    '每天这个时刻提醒你锚定窗口，次日该时刻恢复满额': 'A daily reminder at this time helps you anchor the window; full quota returns at this time the next day',
+    '额度窗口锚定已开启：': 'Quota window anchoring enabled: ',
+    '，到点提醒你用满额度': ', with a reminder to exhaust the quota on schedule',
+    '额度窗口锚定：现在是': 'Quota window anchoring: it is now ',
+    '，把想锚定的免费模型额度用满，明天这个时刻将恢复满额': ' — exhaust the free models you want to anchor now, and full quota returns at this time tomorrow',
     '调试连接时会默认显示右上角 CPU/FPS 浮窗，默认关闭隐藏': 'Shows the top-right CPU/FPS overlay during debug connections; hidden by default',
     '显示右上角 CPU/FPS 浮窗': 'Show top-right CPU/FPS overlay',
     '回复底部导出按钮': 'Reply footer export button',
@@ -3785,18 +3807,23 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     while (pos < len) {
       var ch = nsource.charAt(pos);
       var best = null;
-      // 只尝试以当前字符开头的条目（key 原文总是从此字符开始，含空格/符号开头项）
+      var bestLen = 0;
+      // 只尝试以当前字符开头的条目（key 原文总是从此字符开始，含空格/符号开头项）。
+      // 取当前位置最长命中：短拼接词条（如数字后的「 额度」）不能抢先覆盖更长的
+      // 整句词条，否则 UI 文案会翻译出中英混合残留。
       for (var i = 0; i < wbsI18nMatchers.length; i++) {
         var entry = wbsI18nMatchers[i];
         if (entry.normKey.charAt(0) !== ch) continue;
         if (!entry.hasPlaceholder) {
-          if (nsource.indexOf(entry.normKey, pos) === pos) { best = entry; break; }
+          if (nsource.indexOf(entry.normKey, pos) === pos && entry.normKey.length > bestLen) {
+            best = entry; best.capture = null; bestLen = entry.normKey.length;
+          }
           continue;
         }
         var re = entry.re;
         re.lastIndex = 0;
         var m = re.exec(nsource.slice(pos));
-        if (m && m.index === 0) { best = entry; best.capture = m; break; }
+        if (m && m.index === 0 && m[0].length > bestLen) { best = entry; best.capture = m; bestLen = m[0].length; }
       }
       if (best) {
         if (best.hasPlaceholder) {
@@ -16063,6 +16090,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<label class="wbs-switch"><input type="checkbox" id="wbs-show-perf-monitor"><span class="wbs-switch-slider"></span></label></div>' +
         '<div class="wbs-ask-row"><label class="wbs-ask-label" for="wbs-hide-msg-nags">隐藏消息红点与手机 App 引导横幅<span class="wbs-ask-hint">隐藏左下角消息中心铃铛的未读红点/数字，以及输入框上方的「扫码下载手机 App」横幅；消息仍可在消息中心查看</span></label>' +
         '<label class="wbs-switch"><input type="checkbox" id="wbs-hide-msg-nags"><span class="wbs-switch-slider"></span></label></div></div>' +
+        '<div class="wbs-pcard" id="wbs-update-guard-card">' +
+        '<div class="wbs-ask-row"><label class="wbs-ask-label">客户端自动更新<span class="wbs-ask-hint">把客户端的更新检查地址指向不可达地址并由 WorkDaddy 持续拦截，客户端将一直按「无更新」处理，不影响登录与对话；关闭后自动恢复原更新源</span></label></div>' +
+        '<div id="wbs-update-guard-list"></div></div>' +
+        '<div class="wbs-pcard" id="wbs-quota-anchor-card">' +
+        '<div class="wbs-ask-row"><label class="wbs-ask-label" for="wbs-quota-anchor-enabled"><span id="wbs-quota-anchor-title"></span><span class="wbs-ask-hint">免费模型额度是 24 小时滚动窗口：几点把额度用满，第二天几点恢复。设置目标恢复时刻，到点提醒你用满额度，让新额度固定落在想要的时间</span></label>' +
+        '<label class="wbs-switch"><input type="checkbox" id="wbs-quota-anchor-enabled"><span class="wbs-switch-slider"></span></label></div>' +
+        '<div class="wbs-ask-row"><label class="wbs-ask-label" for="wbs-quota-anchor-time">目标恢复时刻<span class="wbs-ask-hint">每天这个时刻提醒你锚定窗口，次日该时刻恢复满额</span></label>' +
+        '<input type="time" id="wbs-quota-anchor-time" value="08:00" aria-label="目标恢复时刻"></div></div>' +
         (codeBuddyTheme ? '<div class="wbs-pcard" id="wbs-native-theme-card">' +
         '<div class="wbs-pcard-title">主题外观</div>' +
         '<div class="wbs-theme-seg" id="wbs-theme-seg" role="radiogroup" aria-label="主题外观">' +
@@ -17030,6 +17065,95 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         hideMsgNagsSwitch.checked = hideMsgNagsEnabled();
         hideMsgNagsSwitch.addEventListener('change', function () { setHideMsgNagsEnabled(!!this.checked); });
       }
+      function renderUpdateGuardList(targets) {
+        var listEl = themePane.querySelector('#wbs-update-guard-list');
+        if (!listEl) return;
+        listEl.textContent = '';
+        (Array.isArray(targets) ? targets : []).forEach(function (target) {
+          var row = document.createElement('div');
+          row.className = 'wbs-ask-row';
+          var label = document.createElement('label');
+          label.className = 'wbs-ask-label';
+          var name = document.createElement('span');
+          name.textContent = t(target.name);
+          label.appendChild(name);
+          var hint = document.createElement('span');
+          hint.className = 'wbs-ask-hint';
+          hint.textContent = target.enabled ? t('已拦截更新检查，原更新源已备份')
+            : (target.installed ? t('更新检查正常') : t('未检测到该客户端的数据目录'));
+          label.appendChild(hint);
+          var wrap = document.createElement('label');
+          wrap.className = 'wbs-switch';
+          var input = document.createElement('input');
+          input.type = 'checkbox';
+          input.checked = target.enabled;
+          input.disabled = !target.installed;
+          input.setAttribute('aria-label', t('禁用') + t(target.name) + t('自动更新'));
+          var slider = document.createElement('span');
+          slider.className = 'wbs-switch-slider';
+          wrap.appendChild(input);
+          wrap.appendChild(slider);
+          input.addEventListener('change', function () {
+            var next = !!input.checked;
+            input.disabled = true;
+            api('/api/client-update-guard', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ key: target.key, enabled: next }),
+            }).then(function (d) {
+              if (!alive || !d || !d.ok) throw new Error(d && d.error || t('请求失败'));
+              toast(next ? t('已禁用客户端自动更新') : t('已恢复客户端自动更新'), false, root);
+              renderUpdateGuardList(d.targets);
+            }).catch(function (err) {
+              if (alive) toast(t('设置失败: ') + (err && err.message || ''), true, root);
+              renderUpdateGuardList(targets);
+            });
+          });
+          row.appendChild(label);
+          row.appendChild(wrap);
+          listEl.appendChild(row);
+        });
+      }
+      function loadUpdateGuardCard() {
+        var listEl = themePane.querySelector('#wbs-update-guard-list');
+        if (!listEl || listEl.childElementCount) return;
+        api('/api/client-update-guard').then(function (d) {
+          if (alive && d && d.ok) renderUpdateGuardList(d.targets);
+        }).catch(function () {});
+      }
+      function bindQuotaAnchorCard() {
+        var titleEl = themePane.querySelector('#wbs-quota-anchor-title');
+        if (titleEl) titleEl.textContent = t('额度窗口锚定');
+        var enabledInput = themePane.querySelector('#wbs-quota-anchor-enabled');
+        var timeInput = themePane.querySelector('#wbs-quota-anchor-time');
+        if (!enabledInput || !timeInput) return;
+        var saving = false;
+        function push(next) {
+          if (saving) return;
+          saving = true;
+          api('/api/quota-anchor', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(next),
+          }).then(function (d) {
+            saving = false;
+            if (!alive || !d || !d.ok) throw new Error(d && d.error || t('请求失败'));
+            if (d.enabled) toast(t('额度窗口锚定已开启：') + d.time + t('，到点提醒你用满额度'), false, root);
+          }).catch(function (err) {
+            saving = false;
+            if (alive) toast(t('设置失败: ') + (err && err.message || ''), true, root);
+          });
+        }
+        api('/api/quota-anchor').then(function (d) {
+          if (!alive || !d || !d.ok) return;
+          enabledInput.checked = d.enabled;
+          timeInput.value = d.time;
+        }).catch(function () {});
+        enabledInput.addEventListener('change', function () { push({ enabled: !!enabledInput.checked }); });
+        timeInput.addEventListener('change', function () { push({ time: timeInput.value }); });
+      }
+      loadUpdateGuardCard();
+      bindQuotaAnchorCard();
       var schedToggle = themePane.querySelector('#wbs-theme-schedule-enabled');
       var schedFields = themePane.querySelector('#wbs-theme-schedule-fields');
       var schedStatus = themePane.querySelector('#wbs-theme-schedule-status');
@@ -17734,6 +17858,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (typeof extraRequestOff === 'function' && extraRequestOff('modelQuota')) { quotaCapsule.hidden = true; return; }
         api('/api/model-quota').then(function (d) {
           if (!alive || !d || !d.ok) return;
+          if (d.quotaAnchor && d.quotaAnchor.due) {
+            try {
+              var anchorKey = 'workdaddy.quota-anchor-notified.' + PROFILE_ID;
+              var today = new Date().toLocaleDateString('sv-SE');
+              if (localStorage.getItem(anchorKey) !== today) {
+                localStorage.setItem(anchorKey, today);
+                toast(t('额度窗口锚定：现在是') + ' ' + d.quotaAnchor.time + t('，把想锚定的免费模型额度用满，明天这个时刻将恢复满额'), false, root);
+              }
+            } catch (_) {}
+          }
           var models = Array.isArray(d.models) ? d.models : [];
           var freeRows = models.filter(function (m) { return m && typeof m.remainPercent === 'number' && (m.freeId || m.creditRate === 0); });
           var pick = null;

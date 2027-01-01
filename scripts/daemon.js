@@ -47,6 +47,7 @@ const {
   writeGlassStyle: writeGlassStyleFile, glassTokensCss, scrimGradient,
 } = require('./glass-presets.js');
 const { readClientLaunchSettings, setClientLaunchSettings, getClientLaunchArgs } = require('./client-launch-settings.js');
+const { createClientUpdateGuard } = require('./client-update-guard.js');
 const { getWorkBuddyLaunchEnv, workBuddyAuthMode } = require('./workbuddy-launch-env.js');
 const { inspectClientTemp, requestClientTempCleanup, runPendingClientTempCleanup } = require('./client-temp.js');
 const PROBE_CLIENT_RUNNING = process.argv.includes('--probe-client-running');
@@ -756,14 +757,22 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.17.2：修复 issue #61——CodeBuddy projects/<workspace> 目录名由工作区路径生成、可能含空格，
 //         原先用会话 ID 的 validId 校验导致带空格工作区的会话大小全部显示 0 B 且原生转录/快照/
 //         复制/统计全部丢失；新增 validWorkspaceName 仅拒绝隐藏目录与控制字符/路径分隔符。
+// 1.17.3：新增「客户端自动更新」禁用（update-endpoint 守卫，恢复式拦截）与
+//         「额度窗口锚定」（目标恢复时刻到点提醒，存 wbs.quotaAnchor 域）；
+//         合并 PR #63（隐藏消息红点与手机 App 引导横幅开关）。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.17.2';
-const DAEMON_BUILD_ID = 'release-1.17.2-space-workspace-sizes';
+const DAEMON_VERSION = '1.17.3';
+const DAEMON_BUILD_ID = 'release-1.17.3-update-guard-quota-anchor';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
   dataDir: sharedDataDir(),
   runtime: { version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform },
+});
+// 禁用 WorkBuddy / WorkBuddy Code 客户端自动更新的守卫器（跨客户端共享数据目录）。
+const CLIENT_UPDATE_GUARD = createClientUpdateGuard({
+  stateDir: sharedDataDir(),
+  log: (...args) => log(...args),
 });
 const HOST = '127.0.0.1';
 // 平台分支开关。上游历史代码把「非 Windows」一律当 macOS，Linux 适配时拆成
@@ -10528,6 +10537,68 @@ function writeUpdatePrefs(prefs) {
   writeWorkbuddySettings(s);
 }
 
+// 额度窗口锚定：免费模型额度是 24 小时滚动窗口，恢复时刻 = 额度打满触发限流
+// 的那一刻 + 24h，由服务端计时不接受指定。想让恢复时刻落在每天固定的 T，
+// 唯一途径是在今天的 T 把额度用满（明天 T 恢复）。daemon 只负责到点提醒与
+// 状态展示，不自动消耗额度；去重记录同域保存。
+const QUOTA_ANCHOR_NS = 'quotaAnchor';
+const QUOTA_ANCHOR_DUE_WINDOW_MS = 5 * 60 * 1000;
+let quotaAnchorLastNotifiedDay = '';
+
+function normalizeQuotaAnchorTime(value) {
+  return typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? value : '';
+}
+
+function readQuotaAnchorPrefs() {
+  const s = readWorkbuddySettings();
+  const ns = (s.wbs && s.wbs[QUOTA_ANCHOR_NS] && typeof s.wbs[QUOTA_ANCHOR_NS] === 'object') ? s.wbs[QUOTA_ANCHOR_NS] : {};
+  return {
+    enabled: ns.enabled === true,
+    time: normalizeQuotaAnchorTime(ns.time) || '08:00',
+  };
+}
+
+function writeQuotaAnchorPrefs(prefs) {
+  const s = readWorkbuddySettings();
+  if (!s.wbs || typeof s.wbs !== 'object') s.wbs = {};
+  const prior = (s.wbs[QUOTA_ANCHOR_NS] && typeof s.wbs[QUOTA_ANCHOR_NS] === 'object') ? s.wbs[QUOTA_ANCHOR_NS] : {};
+  s.wbs[QUOTA_ANCHOR_NS] = Object.assign({}, prior, {
+    enabled: prefs.enabled === true,
+    time: normalizeQuotaAnchorTime(prefs.time) || '08:00',
+  });
+  writeWorkbuddySettings(s);
+}
+
+// 今天本地时刻 T 的毫秒值（解析失败返回 0）。
+function quotaAnchorTodayMs(time, nowMs) {
+  const normalized = normalizeQuotaAnchorTime(time);
+  if (!normalized) return 0;
+  const [hours, minutes] = normalized.split(':').map((part) => Number.parseInt(part, 10));
+  const date = new Date(Number(nowMs) || Date.now());
+  date.setHours(hours, minutes, 0, 0);
+  return date.getTime();
+}
+
+// 是否进入今天的锚定提醒窗口（T 到 T+5min）。due 时返回锚定与预计恢复时刻。
+function quotaAnchorSnapshot(nowMs = Date.now()) {
+  const prefs = readQuotaAnchorPrefs();
+  const anchorAt = quotaAnchorTodayMs(prefs.time, nowMs);
+  const due = prefs.enabled && anchorAt > 0 && nowMs >= anchorAt && nowMs < anchorAt + QUOTA_ANCHOR_DUE_WINDOW_MS;
+  const day = new Date(nowMs).toLocaleDateString('sv-SE');
+  if (due && quotaAnchorLastNotifiedDay !== day) {
+    quotaAnchorLastNotifiedDay = day;
+    try { writeQuotaAnchorPrefs({ ...prefs, notifiedDay: day }); } catch (_) {}
+  }
+  return {
+    enabled: prefs.enabled,
+    time: prefs.time,
+    due,
+    anchorAt: due ? anchorAt : 0,
+    restoreAt: due ? anchorAt + 24 * 3600 * 1000 : 0,
+    notifiedDay: quotaAnchorLastNotifiedDay,
+  };
+}
+
 function buildAskRuleBlock() {
   return ASK_MODE_TAG_START + '\n' + ASK_MODE_RULE + '\n' + ASK_MODE_TAG_END;
 }
@@ -15622,11 +15693,28 @@ function handleApi(req, res) {
       return json(res, 403, { ok: false, code: 'EXTRA_REQUESTS_DISABLED', error: '额外请求已关闭' });
     }
     return modelQuotaService.resolve()
-      .then((result) => json(res, 200, { ok: true, ...result }))
+      .then((result) => json(res, 200, { ok: true, ...result, quotaAnchor: quotaAnchorSnapshot() }))
       .catch((error) => {
         log('[quota] 额度查询失败: ' + String(error && error.message || error || '').slice(0, 200));
         return json(res, 502, { ok: false, uid: '', models: [], account: null, error: '额度查询失败' });
       });
+  }
+
+  if (req.method === 'GET' && p === '/api/quota-anchor') {
+    return json(res, 200, { ok: true, ...quotaAnchorSnapshot() });
+  }
+  if (req.method === 'POST' && p === '/api/quota-anchor') {
+    return readBody(req).then((body) => {
+      const cur = readQuotaAnchorPrefs();
+      const time = normalizeQuotaAnchorTime(body && body.time) || cur.time;
+      const enabled = body && typeof body.enabled === 'boolean' ? body.enabled : cur.enabled;
+      if (body && body.time !== undefined && !normalizeQuotaAnchorTime(body.time)) {
+        return json(res, 400, { ok: false, error: '时刻格式必须是 HH:MM' });
+      }
+      writeQuotaAnchorPrefs({ enabled, time });
+      quotaAnchorLastNotifiedDay = '';
+      return json(res, 200, { ok: true, ...quotaAnchorSnapshot() });
+    }).catch((error) => json(res, 400, { ok: false, error: String(error && error.message || error).slice(0, 200) }));
   }
 
   if (req.method === 'GET' && p === '/api/model-quota/all') {
@@ -18586,6 +18674,17 @@ function handleApi(req, res) {
   if (IS_PORTABLE_WIN && ['/api/update-download', '/api/update-apply'].includes(p)) {
     return json(res, 409, { ok: false, error: '便携版请从发布页手动下载新版 ZIP' });
   }
+  if (req.method === 'GET' && p === '/api/client-update-guard') {
+    return json(res, 200, { ok: true, targets: CLIENT_UPDATE_GUARD.listTargets() });
+  }
+  if (req.method === 'POST' && p === '/api/client-update-guard') {
+    return readBody(req).then((body) => {
+      if (!body || typeof body.key !== 'string' || typeof body.enabled !== 'boolean') {
+        return json(res, 400, { ok: false, error: '参数必须是包含 key 与 enabled 的对象' });
+      }
+      return json(res, 200, { ok: true, targets: CLIENT_UPDATE_GUARD.setEnabled(body.key, body.enabled) });
+    }).catch((error) => json(res, 400, { ok: false, error: String(error && error.message || error).slice(0, 200) }));
+  }
   if (req.method === 'GET' && p === '/api/update-settings') {
     return json(res, 200, { ok: true, ...readUpdatePrefs() });
   }
@@ -19359,6 +19458,11 @@ refreshAskModeIfEnabled();
 // 启动时补偿持续会话指令块（开关开启但 app-config 块缺失/被改写时补写）
 refreshAutoContinueIfEnabled();
 repairMissingSessionWorkspaces().catch((error) => log('[sessions-cwd-repair] 启动修复失败: ' + error.message));
+// 恢复已启用的客户端更新禁用守卫（客户端回写真实端点时自动再次拦截）
+const clientUpdateGuardResume = CLIENT_UPDATE_GUARD.resume();
+if (clientUpdateGuardResume.resumed.length) {
+  log(`[client-update-guard] 已恢复客户端更新拦截: ${clientUpdateGuardResume.resumed.join(', ')}`);
+}
 const sessionCwdRepairTimer = setInterval(() => {
   repairMissingSessionWorkspaces().catch((error) => log('[sessions-cwd-repair] 定时修复失败: ' + error.message));
 }, 5000);

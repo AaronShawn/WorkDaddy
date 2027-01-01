@@ -36,3 +36,13 @@ test('official WorkBuddy 5.14+ performance monitor overlay is hidden by default 
   assert.match(inject, /'已显示官方性能监控浮窗': '/);
   assert.match(inject, /'已隐藏官方性能监控浮窗': '/);
 });
+
+test('message center unread badge and mobile app guide banner can be hidden via a single switch (default off)', () => {
+  assert.match(inject, /html\[data-wbs-hide-msg-nags="1"\] \.msg-center-bell-btn \.wb-badge-wrapper__indicator,html\[data-wbs-hide-msg-nags="1"\] \.conversation-long-task-guide\{display:none!important\}/);
+  assert.equal(inject.split('id="wbs-hide-msg-nags"').length - 1, 1, 'single hide-msg-nags switch control');
+  assert.match(inject, /function hideMsgNagsEnabled\(\) \{ try \{ return localStorage\.getItem\(HIDE_MSG_NAGS_KEY\) === '1'; \}/);
+  assert.match(inject, /registerDisposer\(function \(\) \{ try \{ document\.documentElement\.removeAttribute\("data-wbs-hide-msg-nags"\); \} catch \(_\) \{\} \}\);/);
+  assert.match(inject, /'隐藏消息红点与手机 App 引导横幅': '/);
+  assert.match(inject, /'已隐藏消息红点与手机 App 引导横幅': '/);
+  assert.match(inject, /'已恢复消息红点与手机 App 引导横幅': '/);
+});

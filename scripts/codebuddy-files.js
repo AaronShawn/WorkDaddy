@@ -5,6 +5,12 @@ const crypto = require('node:crypto');
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
 const identityKeys = new Set(['conversationId','sessionId','conversation_id','session_id','ownerConversationId']);
 const validId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(value);
+// CodeBuddy derives the projects/<workspace> directory name from the workspace
+// path, so real directories can contain spaces and dots (e.g.
+// "c-Users-q9079-WorkBuddy AI-workbody.work-roost"). Only reject names that a
+// readdir of a real workspace cannot produce: hidden dot names and
+// control/separator characters (issue #61).
+const validWorkspaceName = value => typeof value === 'string' && value.length >= 1 && value.length <= 255 && !value.startsWith('.') && !/[\0-\x1f\x7f/\\]/.test(value);
 // CodeBuddy 5.x keeps the live transcript at
 // <dataRoot>/projects/<workspace>/<id>.jsonl plus <id>/tool-results.
 // Share the layout lookup with the daemon's model-limit scanner.
@@ -15,7 +21,7 @@ function nativeProjectEntriesAt(dataRoot, id) {
   catch (_) { return []; }
   const entries = [];
   for (const entry of projects.sort((a, b) => a.name.localeCompare(b.name))) {
-    if (!entry.isDirectory() || entry.isSymbolicLink() || !validId(entry.name)) continue;
+    if (!entry.isDirectory() || entry.isSymbolicLink() || !validWorkspaceName(entry.name)) continue;
     const workspace = path.join(dataRoot, 'projects', entry.name);
     const jsonl = path.join(workspace, id + '.jsonl');
     const sessionDir = path.join(workspace, id);

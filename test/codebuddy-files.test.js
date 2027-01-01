@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const sync=require('../scripts/session-sync');
-const {createCodeBuddyFiles}=require('../scripts/codebuddy-files');
+const {createCodeBuddyFiles,findNativeTranscripts}=require('../scripts/codebuddy-files');
 function fixture(t,options={}) {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'codedaddy-files-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const files=createCodeBuddyFiles({root,sync,...options}),cwd='/fixture';
@@ -147,6 +147,41 @@ test('session sizes include native CodeBuddy 5.x project transcripts and attachm
   fs.writeFileSync(path.join(project,'native-1','tool-results','output.txt'),Buffer.alloc(1024));
   const sizes=await files.sync.readSessionSizes(null,['native-1']);
   assert.equal(sizes.get('native-1'),1281);
+});
+
+// Workspaces whose path contains spaces (issue #61): CodeBuddy derives the
+// projects/<workspace> directory from the workspace path, so real names look
+// like "c-Users-q9079-WorkBuddy AI-workbody.work-roost" and must still be
+// counted, found and copied. Hidden dot directories stay ignored.
+test('workspace directories with spaces count toward sizes, transcripts and copies',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'codedaddy-space-ws-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const files=createCodeBuddyFiles({root:path.join(root,'ext'),nativeRoot:root,sync});
+  files.register({id:'space-1',user_id:'user-a',cwd:'/fixture/WorkBuddy AI/roost'});
+  const workspace='c-Users-q9079-WorkBuddy AI-workbody.work-roost';
+  const project=path.join(root,'projects',workspace);
+  fs.mkdirSync(path.join(project,'space-1','tool-results'),{recursive:true});
+  fs.writeFileSync(path.join(project,'space-1.jsonl'),Buffer.alloc(257));
+  fs.writeFileSync(path.join(project,'space-1','tool-results','output.txt'),Buffer.alloc(1024));
+  const sizes=await files.sync.readSessionSizes(null,['space-1']);
+  assert.equal(sizes.get('space-1'),1281);
+  assert.deepEqual(findNativeTranscripts(root,'space-1'),[path.join(project,'space-1.jsonl')]);
+  fs.mkdirSync(path.join(root,'projects','.hidden'));
+  fs.writeFileSync(path.join(root,'projects','.hidden','space-1.jsonl'),Buffer.alloc(9));
+  assert.deepEqual(findNativeTranscripts(root,'space-1'),[path.join(project,'space-1.jsonl')]);
+
+  const lines=[
+    {type:'message',role:'user',content:[{type:'input_text',text:'question'}],sessionId:'space-1',cwd:'/fixture/WorkBuddy AI/roost'},
+  ];
+  fs.writeFileSync(path.join(project,'space-1.jsonl'),lines.map(line=>JSON.stringify(line)).join('\n')+'\n');
+  files.register({id:'space-copy',user_id:'user-b',cwd:'/fixture/WorkBuddy AI/roost'});
+  const source=files.snapshot(null,'space-1',['space-copy']);
+  assert.equal(source.transcriptKey,'projects/' + workspace + '/__session__.jsonl');
+  const target=files.snapshot(null,'space-copy',['space-1']);
+  const result=await sync.applySnapshotAsync(source,target,{backupRoot:path.join(root,'backups'),commit:async verify=>{await verify();}});
+  assert.equal(result.copied,2);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(project,'space-copy.jsonl'),'utf8').trim()).sessionId,'space-copy');
+  assert.equal(sync.compareSnapshots(files.snapshot(null,'space-1',['space-copy']),files.snapshot(null,'space-copy',['space-1'])).kind,'equal');
 });
 
 // CodeBuddy 5.x transcripts live outside the extension history tree. Copying a

@@ -3118,7 +3118,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '开启后 WorkBuddy 需要你决策时会用弹窗提问（写入全局自定义指令，所有会话生效）': 'When enabled, WorkBuddy asks with a dialog when your decision is needed (written to the global custom prompt; affects all sessions)',
     '当前没有进行中的会话，无法开启「所有会话结束允许休眠」': 'No active sessions; cannot enable “Allow sleep when all sessions end”',
     '进行中的会话': 'active session(s)', '预计剩余': 'Estimated remaining', ' 秒': ' seconds', ' 分': ' minutes',
-    '预计解封：': 'Reset estimate: ', '预计解封：时间未知': 'Reset estimate: unknown', '预计解封': 'Reset estimate', '预计恢复：': 'Recovery estimate: ', '预计恢复：时间未知': 'Recovery estimate: unknown', '预计恢复': 'Recovery estimate', '时间未知': 'Time unknown', '模型限流': 'Model rate limited', '模型限流·': 'Model rate limited ·', '模型限制': 'Model limit', '模型限制·': 'Model limit ·', '模型频率限制': 'Model rate limit', '频率限制': 'Frequency limit', '频率限制 · ': 'Frequency limit · ', '用量限制': 'Usage limit', '账号状态': 'Account status', '当前没有有效的模型限制记录': 'No active model limit records', '免费额度': 'Free quota', '免费模型剩余额度': 'Free model quota remaining', '官方实时额度': 'Official live quota', '暂无免费额度数据': 'No free quota data', '重置': 'Resets',
+    '预计解封：': 'Reset estimate: ', '预计解封：时间未知': 'Reset estimate: unknown', '预计解封': 'Reset estimate', '预计恢复：': 'Recovery estimate: ', '预计恢复：时间未知': 'Recovery estimate: unknown', '预计恢复': 'Recovery estimate', '时间未知': 'Time unknown', '模型限流': 'Model rate limited', '模型限流·': 'Model rate limited ·', '模型限制': 'Model limit', '模型限制·': 'Model limit ·', '模型频率限制': 'Model rate limit', '频率限制': 'Frequency limit', '频率限制 · ': 'Frequency limit · ', '用量限制': 'Usage limit', '账号状态': 'Account status', '当前没有有效的模型限制记录': 'No active model limit records', '免费额度': 'Free quota', '免费模型剩余额度': 'Free model quota remaining', '官方实时额度': 'Official live quota', '暂无免费额度数据': 'No free quota data', '重置': 'Resets', '免费额度 {n}/{total} 可用': 'Free quota: {n}/{total} available', '免费额度已用完': 'Free quota exhausted', '今日未使用': 'Not used today',
     '当前模型已触发频率限制，已停止自动发送': 'This model is rate limited; automatic sending stopped', '当前模型用量已达限制，已停止自动发送': 'This model has reached its usage limit; automatic sending stopped', '当前账号积分已耗尽': 'This account has no credits left', '模型：': 'Model: ',
     '无法打开安装程序': 'Could not open the installer',
     '安装程序已打开，请按提示退出 WorkBuddy 并完成安装。': 'The installer is open. Please quit WorkBuddy as prompted and finish installing.',
@@ -3574,6 +3574,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '隐藏左下角消息中心铃铛的未读红点/数字，以及输入框上方的「扫码下载手机 App」横幅；消息仍可在消息中心查看': 'Hide the unread badge on the bottom-left message bell and the "Download Mobile App" banner above the input; messages remain accessible in Message Center',
     '已隐藏消息红点与手机 App 引导横幅': 'Notification dot and mobile App banner hidden',
     '已恢复消息红点与手机 App 引导横幅': 'Notification dot and mobile App banner restored',
+    '禁用更新': 'Disable updates',
+    '阻止客户端自动更新，不影响登录与对话': 'Block client auto-updates without affecting sign-in or chat',
+    '此刻': 'Now',
+    '选择小时': 'Select hour',
+    '选择分钟': 'Select minute',
     '客户端自动更新': 'Client auto-update',
     '把客户端的更新检查地址指向不可达地址并由 WorkDaddy 持续拦截，客户端将一直按「无更新」处理，不影响登录与对话；关闭后自动恢复原更新源': 'Points the client update check to an unreachable address and keeps it intercepted by WorkDaddy; the client always sees "no updates" without affecting login or chat, and the original update source is restored when turned off',
     '已拦截更新检查，原更新源已备份': 'Update checks intercepted; original source backed up',
@@ -9411,22 +9416,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     });
     var panel = root.querySelector('.wbs-panel');
     var body = root.querySelector('.wbs-body');
-    // issue #60：切页/滚动/拖拽期间临时关闭面板毛玻璃（避免整块 720×650 模糊逐帧重算），交互停止后恢复。
-    var panelBlurTimer = null;
-    function markPanelInteracting(ms) {
-      if (!panel) return;
-      panel.classList.add('wbs-panel--interacting');
-      if (panelBlurTimer) clearTimeout(panelBlurTimer);
-      panelBlurTimer = setTimeout(function () {
-        panelBlurTimer = null;
-        if (panel) panel.classList.remove('wbs-panel--interacting');
-      }, ms || 160);
-    }
-    listen(panel, 'scroll', function () { markPanelInteracting(140); }, { capture: true, passive: true });
-    registerDisposer(function () {
-      if (panelBlurTimer) { clearTimeout(panelBlurTimer); panelBlurTimer = null; }
-      if (panel) panel.classList.remove('wbs-panel--interacting');
-    });
     // 面板高度：默认保持 650px，用户拖动顶部把手后才改变并持久化。
     // 双击/Home 恢复默认，避免升级后强行改变现有用户看到的界面。
     var PANEL_DEFAULT_HEIGHT = 650;
@@ -12743,7 +12732,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // ===== Tab 切换 =====
     function switchTab(name) {
       if (typeof closeAccountNotePopover === 'function') closeAccountNotePopover();
-      if (typeof markPanelInteracting === 'function') markPanelInteracting(180);
       var tabs = root.querySelectorAll('.wbs-tab');
       var panes = root.querySelectorAll('.wbs-pane');
       for (var i = 0; i < tabs.length; i++) tabs[i].classList.toggle('active', tabs[i].getAttribute('data-tab') === name);
@@ -16091,8 +16079,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<div class="wbs-ask-row"><label class="wbs-ask-label" for="wbs-hide-msg-nags">隐藏消息红点与手机 App 引导横幅<span class="wbs-ask-hint">隐藏左下角消息中心铃铛的未读红点/数字，以及输入框上方的「扫码下载手机 App」横幅；消息仍可在消息中心查看</span></label>' +
         '<label class="wbs-switch"><input type="checkbox" id="wbs-hide-msg-nags"><span class="wbs-switch-slider"></span></label></div></div>' +
         '<div class="wbs-pcard" id="wbs-update-guard-card">' +
-        '<div class="wbs-ask-row"><label class="wbs-ask-label">客户端自动更新<span class="wbs-ask-hint">把客户端的更新检查地址指向不可达地址并由 WorkDaddy 持续拦截，客户端将一直按「无更新」处理，不影响登录与对话；关闭后自动恢复原更新源</span></label></div>' +
-        '<div id="wbs-update-guard-list"></div></div>' +
+        '<div class="wbs-ask-row"><label class="wbs-ask-label" for="wbs-update-guard-enabled">禁用更新<span class="wbs-ask-hint">阻止客户端自动更新，不影响登录与对话</span></label>' +
+        '<label class="wbs-switch"><input type="checkbox" id="wbs-update-guard-enabled"><span class="wbs-switch-slider"></span></label></div></div>' +
         '<div class="wbs-pcard" id="wbs-quota-anchor-card">' +
         '<div class="wbs-ask-row"><label class="wbs-ask-label" for="wbs-quota-anchor-enabled"><span id="wbs-quota-anchor-title"></span><span class="wbs-ask-hint">免费模型额度是 24 小时滚动窗口：几点把额度用满，第二天几点恢复。设置目标恢复时刻，到点提醒你用满额度，让新额度固定落在想要的时间</span></label>' +
         '<label class="wbs-switch"><input type="checkbox" id="wbs-quota-anchor-enabled"><span class="wbs-switch-slider"></span></label></div>' +
@@ -17065,61 +17053,38 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         hideMsgNagsSwitch.checked = hideMsgNagsEnabled();
         hideMsgNagsSwitch.addEventListener('change', function () { setHideMsgNagsEnabled(!!this.checked); });
       }
-      function renderUpdateGuardList(targets) {
-        var listEl = themePane.querySelector('#wbs-update-guard-list');
-        if (!listEl) return;
-        listEl.textContent = '';
-        (Array.isArray(targets) ? targets : []).forEach(function (target) {
-          var row = document.createElement('div');
-          row.className = 'wbs-ask-row';
-          var label = document.createElement('label');
-          label.className = 'wbs-ask-label';
-          var name = document.createElement('span');
-          name.textContent = t(target.name);
-          label.appendChild(name);
-          var hint = document.createElement('span');
-          hint.className = 'wbs-ask-hint';
-          hint.textContent = target.enabled ? t('已拦截更新检查，原更新源已备份')
-            : (target.installed ? t('更新检查正常') : t('未检测到该客户端的数据目录'));
-          label.appendChild(hint);
-          var wrap = document.createElement('label');
-          wrap.className = 'wbs-switch';
-          var input = document.createElement('input');
-          input.type = 'checkbox';
-          input.checked = target.enabled;
+      function bindUpdateGuardCard() {
+        var input = themePane.querySelector('#wbs-update-guard-enabled');
+        if (!input) return;
+        var target = null;
+        function applyTarget(next) {
+          target = next || null;
+          if (!target) { input.checked = false; input.disabled = true; return; }
+          input.checked = !!target.enabled;
           input.disabled = !target.installed;
-          input.setAttribute('aria-label', t('禁用') + t(target.name) + t('自动更新'));
-          var slider = document.createElement('span');
-          slider.className = 'wbs-switch-slider';
-          wrap.appendChild(input);
-          wrap.appendChild(slider);
-          input.addEventListener('change', function () {
-            var next = !!input.checked;
-            input.disabled = true;
-            api('/api/client-update-guard', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ key: target.key, enabled: next }),
-            }).then(function (d) {
-              if (!alive || !d || !d.ok) throw new Error(d && d.error || t('请求失败'));
-              toast(next ? t('已禁用客户端自动更新') : t('已恢复客户端自动更新'), false, root);
-              renderUpdateGuardList(d.targets);
-            }).catch(function (err) {
-              if (alive) toast(t('设置失败: ') + (err && err.message || ''), true, root);
-              renderUpdateGuardList(targets);
-            });
-          });
-          row.appendChild(label);
-          row.appendChild(wrap);
-          listEl.appendChild(row);
-        });
-      }
-      function loadUpdateGuardCard() {
-        var listEl = themePane.querySelector('#wbs-update-guard-list');
-        if (!listEl || listEl.childElementCount) return;
+          input.title = target.installed ? '' : t('未检测到该客户端的数据目录');
+        }
         api('/api/client-update-guard').then(function (d) {
-          if (alive && d && d.ok) renderUpdateGuardList(d.targets);
+          if (!alive || !d || !d.ok) return;
+          applyTarget(Array.isArray(d.targets) ? d.targets[0] : null);
         }).catch(function () {});
+        input.addEventListener('change', function () {
+          if (!target) return;
+          var next = !!input.checked;
+          input.disabled = true;
+          api('/api/client-update-guard', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ key: target.key, enabled: next }),
+          }).then(function (d) {
+            if (!alive || !d || !d.ok) throw new Error(d && d.error || t('请求失败'));
+            toast(next ? t('已禁用客户端自动更新') : t('已恢复客户端自动更新'), false, root);
+            applyTarget(Array.isArray(d.targets) ? d.targets[0] : null);
+          }).catch(function (err) {
+            if (alive) toast(t('设置失败: ') + (err && err.message || ''), true, root);
+            applyTarget(target);
+          });
+        });
       }
       function bindQuotaAnchorCard() {
         var titleEl = themePane.querySelector('#wbs-quota-anchor-title');
@@ -17152,7 +17117,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         enabledInput.addEventListener('change', function () { push({ enabled: !!enabledInput.checked }); });
         timeInput.addEventListener('change', function () { push({ time: timeInput.value }); });
       }
-      loadUpdateGuardCard();
+      bindUpdateGuardCard();
       bindQuotaAnchorCard();
       var schedToggle = themePane.querySelector('#wbs-theme-schedule-enabled');
       var schedFields = themePane.querySelector('#wbs-theme-schedule-fields');
@@ -21879,23 +21844,38 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         return m && m.model && typeof m.remainPercent === 'number' && isFinite(m.remainPercent);
       });
       if (!models.length) return '';
-      var lowest = Math.min.apply(null, models.map(function (m) { return m.remainPercent; }));
-      var label = wbsTranslateString('免费额度', WBS_LANGUAGE) + ' ' + Math.max(0, Math.min(100, Math.round(lowest))) + '%';
-      var tip = models.map(function (m) { return m.model + ' ' + Math.round(m.remainPercent) + '%'; }).join('\n');
+      // 免费额度按模型独立计算，不能拿最低值当整体额度：只要还有任一模型有剩余就算可用。
+      var total = models.length;
+      var available = models.filter(function (m) { return Number(m.remainPercent) > 0; }).length;
+      var label = available > 0
+        ? wbsTranslateString('免费额度 {n}/{total} 可用', WBS_LANGUAGE).replace('{n}', available).replace('{total}', total)
+        : wbsTranslateString('免费额度已用完', WBS_LANGUAGE);
+      var tip = models.map(function (m) {
+        var pct = Math.max(0, Math.min(100, Math.round(Number(m.remainPercent) || 0)));
+        return m.model + ' ' + wbsTranslateString('剩余', WBS_LANGUAGE) + ' ' + pct + '%';
+      }).join('\n');
       var uid = escAttr(a && a.uid || '');
-      return '<span class="wbs-model-rate-limit-slot wbs-free-quota-slot"><button type="button" class="wbs-model-rate-limit wbs-free-quota wbs-ck wbs-checkin-tag ok" data-uid="' + uid + '" aria-label="' + escAttr(tip) + '" aria-controls="wbs-status-popover" aria-expanded="false">' + esc(label) + '</button></span>';
+      return '<span class="wbs-model-rate-limit-slot wbs-free-quota-slot"><button type="button" class="wbs-model-rate-limit wbs-free-quota wbs-ck wbs-checkin-tag ' + (available > 0 ? 'ok' : 'fail') + '" data-uid="' + uid + '" aria-label="' + escAttr(tip) + '" aria-controls="wbs-status-popover" aria-expanded="false">' + esc(label) + '</button></span>';
     }
 
     function freeQuotaPopoverHtml(account) {
       var models = freeQuotaModelsForAccount(account);
       var rows = models.map(function (m) {
+        var percent = Math.max(0, Math.min(100, Math.round(Number(m.remainPercent) || 0)));
         var reset = m.resetAt ? Number(m.resetAt) : 0;
         var hasReset = !!reset && isFinite(reset);
         var resetText = hasReset ? fmtDateTimeSeconds(reset) : '';
         var remaining = hasReset ? '（' + wbsTranslateString(fmtCreditExpiry(reset), WBS_LANGUAGE) + '）' : '';
+        var resetLabel = wbsTranslateString('重置', WBS_LANGUAGE);
+        var resetValue;
+        if (hasReset) resetValue = resetText + remaining;
+        else if (percent >= 100) {
+          resetLabel = wbsTranslateString('状态', WBS_LANGUAGE);
+          resetValue = wbsTranslateString('今日未使用', WBS_LANGUAGE);
+        } else resetValue = wbsTranslateString('时间未知', WBS_LANGUAGE);
         return '<div class="wbs-daily-detail wbs-model-rate-limit-detail"><b class="wbs-model-rate-limit-model">' + esc(m.model) + '</b>' +
-          '<span class="wbs-model-rate-limit-kind">' + esc(Math.round(m.remainPercent) + '%') + '</span>' +
-          '<span class="wbs-model-rate-limit-reset-label">' + wbsTranslateString('重置', WBS_LANGUAGE) + '</span><b class="wbs-model-rate-limit-reset">' + esc(hasReset ? resetText + remaining : wbsTranslateString('时间未知', WBS_LANGUAGE)) + '</b></div>';
+          '<span class="wbs-model-rate-limit-kind">' + esc(wbsTranslateString('剩余', WBS_LANGUAGE) + ' ' + percent + '%') + '</span>' +
+          '<span class="wbs-model-rate-limit-reset-label">' + esc(resetLabel) + '</span><b class="wbs-model-rate-limit-reset">' + esc(resetValue) + '</b></div>';
       }).join('');
       return '<div class="wbs-daily-popover-head"><strong>' + wbsTranslateString('免费模型剩余额度', WBS_LANGUAGE) + '</strong><span>' + wbsTranslateString('官方实时额度', WBS_LANGUAGE) + '</span></div>' +
         (rows || '<div class="wbs-daily-popover-empty">' + wbsTranslateString('暂无免费额度数据', WBS_LANGUAGE) + '</div>');
@@ -23990,6 +23970,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       registerDisposer(function () { selectEnhancer.destroy(); });
     } catch (e) {}
 
+    // 面板内原生 input[type=time] 统一升级为官方 TimePicker 风格的自定义时间选择器
+    try {
+      var timePickerEnhancer = createWbsTimePickerEnhancer();
+      timePickerEnhancer.attach(document);
+      registerDisposer(function () { timePickerEnhancer.destroy(); });
+    } catch (e) {}
+
 
     return { destroy: lifecycle.destroy, alive: lifecycle.alive };
   }
@@ -24373,6 +24360,339 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     return { attach: attach, destroy: destroy };
   }
 
+  // 自定义时间选择器：对齐官方 TimePicker（输入框触发器 + 小时/分钟双列滚轮 + 此刻/确定），
+  // 隐藏 WorkDaddy 面板内的原生 <input type="time">，原生 input 仍作为唯一数据源，
+  // .value / disabled / hidden / change 监听等业务代码全部不变。
+  function createWbsTimePickerEnhancer() {
+    var SCOPE = '.wbs-panel,.wbs-modal,.wbs-root,.wbs-status-popover,.wbs-credit-summary-popover,[data-wbs-panel-overlay]';
+    var POPOVER_ID = 'wbs-timepicker-popover';
+    var upgrades = [];
+    var current = null;
+    var popover = null;
+    var bodyObserver = null;
+    var scanQueued = false;
+    var valueDesc = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
+    var disabledDesc = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'disabled');
+    var hiddenDesc = Object.getOwnPropertyDescriptor(window.HTMLElement.prototype, 'hidden');
+
+    function pad2(n) { return String(n).padStart(2, '0'); }
+    function parseTime(value) {
+      var match = /^(\d{1,2}):(\d{2})/.exec(String(value || ''));
+      if (!match) return null;
+      var hour = Number(match[1]);
+      var minute = Number(match[2]);
+      if (!isFinite(hour) || !isFinite(minute) || hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+      return { hour: hour, minute: minute };
+    }
+    function formatTime(hour, minute) { return pad2(hour) + ':' + pad2(minute); }
+
+    function ensurePopover() {
+      if (popover && popover.isConnected) return popover;
+      popover = document.getElementById(POPOVER_ID);
+      if (!popover) {
+        popover = document.createElement('div');
+        popover.id = POPOVER_ID;
+        popover.className = 'wbs-timepicker-popover';
+        popover.setAttribute('role', 'dialog');
+        popover.hidden = true;
+        popover.innerHTML =
+          '<div class="wbs-timepicker-panel">' +
+          '<div class="wbs-timepicker-columns">' +
+          '<div class="wbs-timepicker-col" data-wbs-time-column="hour" role="listbox" aria-label="' + esc(wbsTranslateString('选择小时', WBS_LANGUAGE)) + '"></div>' +
+          '<div class="wbs-timepicker-col" data-wbs-time-column="minute" role="listbox" aria-label="' + esc(wbsTranslateString('选择分钟', WBS_LANGUAGE)) + '"></div>' +
+          '</div>' +
+          '<div class="wbs-timepicker-footer">' +
+          '<button type="button" class="wbs-timepicker-now">' + esc(wbsTranslateString('此刻', WBS_LANGUAGE)) + '</button>' +
+          '<button type="button" class="wbs-timepicker-confirm">' + esc(wbsTranslateString('确定', WBS_LANGUAGE)) + '</button>' +
+          '</div></div>';
+        document.body.appendChild(popover);
+        popover.addEventListener('click', onPopoverClick);
+      }
+      buildColumns(popover);
+      return popover;
+    }
+
+    function buildColumns(p) {
+      var hourCol = p.querySelector('[data-wbs-time-column="hour"]');
+      var minuteCol = p.querySelector('[data-wbs-time-column="minute"]');
+      if (!hourCol || !minuteCol || hourCol.childElementCount || minuteCol.childElementCount) return;
+      var html = '';
+      for (var h = 0; h < 24; h++) html += '<button type="button" class="wbs-timepicker-cell" role="option" data-wbs-time-col="hour" data-wbs-time-value="' + h + '">' + pad2(h) + '</button>';
+      hourCol.innerHTML = html;
+      html = '';
+      for (var m = 0; m < 60; m++) html += '<button type="button" class="wbs-timepicker-cell" role="option" data-wbs-time-col="minute" data-wbs-time-value="' + m + '">' + pad2(m) + '</button>';
+      minuteCol.innerHTML = html;
+    }
+
+    function syncValue(up) {
+      var value = up.input.value || '';
+      up.valueEl.textContent = value || '--:--';
+    }
+    function syncDisabled(up) { up.trigger.disabled = !!disabledDesc.get.call(up.input); }
+    function syncHidden(up) { up.wrap.hidden = !!hiddenDesc.get.call(up.input); }
+
+    function renderSelection(p) {
+      if (!current) return;
+      var cells = p.querySelectorAll('.wbs-timepicker-cell');
+      for (var i = 0; i < cells.length; i++) {
+        var cell = cells[i];
+        var colName = cell.getAttribute('data-wbs-time-col');
+        var value = Number(cell.getAttribute('data-wbs-time-value'));
+        var selected = colName === 'hour' ? value === current.hour : value === current.minute;
+        cell.classList.toggle('is-selected', selected);
+        cell.setAttribute('aria-selected', selected ? 'true' : 'false');
+      }
+    }
+
+    function scrollColumnToSelected(p) {
+      ['hour', 'minute'].forEach(function (colName) {
+        var col = p.querySelector('[data-wbs-time-column="' + colName + '"]');
+        if (!col) return;
+        var selected = col.querySelector('.wbs-timepicker-cell.is-selected');
+        if (!selected) return;
+        col.scrollTop = Math.max(0, selected.offsetTop - (col.clientHeight - selected.offsetHeight) / 2);
+      });
+    }
+
+    function positionPopover(up) {
+      var p = ensurePopover();
+      var rect = up.trigger.getBoundingClientRect();
+      var width = 184;
+      p.style.width = width + 'px';
+      var height = p.offsetHeight;
+      var spaceBelow = window.innerHeight - rect.bottom - 8;
+      var spaceAbove = rect.top - 8;
+      var placeAbove = spaceBelow < height && spaceAbove > spaceBelow;
+      var top = placeAbove ? rect.top - height - 4 : rect.bottom + 4;
+      top = Math.max(8, Math.min(top, window.innerHeight - height - 8));
+      var left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+      p.style.top = Math.round(top) + 'px';
+      p.style.left = Math.round(left) + 'px';
+      p.classList.toggle('is-above', placeAbove);
+    }
+
+    function openPicker(up) {
+      if (!up || up.input.disabled) return;
+      if (current && current.up !== up) closePicker(false);
+      var parsed = parseTime(up.input.value);
+      if (!parsed) {
+        var now = new Date();
+        parsed = { hour: now.getHours(), minute: now.getMinutes() };
+      }
+      current = { up: up, hour: parsed.hour, minute: parsed.minute };
+      var p = ensurePopover();
+      p.hidden = false;
+      renderSelection(p);
+      positionPopover(up);
+      scrollColumnToSelected(p);
+      up.trigger.setAttribute('aria-expanded', 'true');
+      up.trigger.classList.add('is-open');
+    }
+
+    function closePicker(restoreFocus) {
+      if (!current) return;
+      var up = current.up;
+      current = null;
+      if (popover) popover.hidden = true;
+      if (up) {
+        up.trigger.setAttribute('aria-expanded', 'false');
+        up.trigger.classList.remove('is-open');
+        if (restoreFocus && up.trigger.focus) { try { up.trigger.focus(); } catch (_) {} }
+      }
+    }
+
+    function commitPending() {
+      if (!current) return;
+      var up = current.up;
+      var next = formatTime(current.hour, current.minute);
+      var previous = valueDesc.get.call(up.input);
+      valueDesc.set.call(up.input, next);
+      syncValue(up);
+      closePicker(true);
+      if (previous !== next) {
+        up.input.dispatchEvent(new Event('input', { bubbles: true }));
+        up.input.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }
+
+    function onPopoverClick(e) {
+      if (!current) return;
+      var target = e.target;
+      var cell = target && target.closest ? target.closest('.wbs-timepicker-cell') : null;
+      if (cell) {
+        var colName = cell.getAttribute('data-wbs-time-col');
+        var value = Number(cell.getAttribute('data-wbs-time-value'));
+        if (colName === 'hour' && value >= 0 && value <= 23) current.hour = value;
+        else if (colName === 'minute' && value >= 0 && value <= 59) current.minute = value;
+        renderSelection(popover);
+        return;
+      }
+      if (target && target.closest && target.closest('.wbs-timepicker-now')) {
+        var now = new Date();
+        current.hour = now.getHours();
+        current.minute = now.getMinutes();
+        renderSelection(popover);
+        commitPending();
+        return;
+      }
+      if (target && target.closest && target.closest('.wbs-timepicker-confirm')) commitPending();
+    }
+
+    function onPointerDown(e) {
+      if (!current) return;
+      if (popover && popover.contains(e.target)) return;
+      if (current.up.trigger.contains(e.target)) return;
+      closePicker(false);
+    }
+
+    function onGlobalKeydown(e) {
+      if (!current) return;
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        closePicker(true);
+      } else if (e.key === 'Tab') {
+        closePicker(false);
+      }
+    }
+
+    function closeOnOutsideScroll(e) {
+      if (!current) return;
+      if (popover && e.target && popover.contains(e.target)) return;
+      closePicker(false);
+    }
+
+    function mirrorProperty(input, key, desc, sync) {
+      if (!desc || !desc.get || !desc.set) return;
+      Object.defineProperty(input, key, {
+        configurable: true, enumerable: true,
+        get: function () { return desc.get.call(this); },
+        set: function (value) { desc.set.call(this, value); sync(); }
+      });
+    }
+
+    function bindLabelFor(input, up) {
+      if (!input.id) return;
+      var escaped = input.id.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      var label = document.querySelector('label[for="' + escaped + '"]');
+      if (!label || label.getAttribute('data-wbs-time-label')) return;
+      label.setAttribute('data-wbs-time-label', '');
+      label.addEventListener('click', function (e) {
+        if (e.target && e.target.closest && e.target.closest('.wbs-timepicker')) return;
+        e.preventDefault();
+        up.trigger.click();
+      });
+      up.label = label;
+    }
+
+    function upgrade(input) {
+      if (input.getAttribute('data-wbs-native-time') !== null) return;
+      if (!input.closest(SCOPE)) return;
+      input.setAttribute('data-wbs-native-time', '');
+      var wrap = document.createElement('span');
+      wrap.className = 'wbs-timepicker';
+      input.parentNode.insertBefore(wrap, input);
+      wrap.appendChild(input);
+      input.classList.add('wbs-native-time');
+      var trigger = document.createElement('button');
+      trigger.type = 'button';
+      trigger.className = 'wbs-timepicker-trigger';
+      trigger.setAttribute('aria-haspopup', 'dialog');
+      trigger.setAttribute('aria-expanded', 'false');
+      trigger.setAttribute('aria-controls', POPOVER_ID);
+      var label = input.getAttribute('aria-label');
+      if (label) trigger.setAttribute('aria-label', label);
+      if (input.title) trigger.title = input.title;
+      trigger.innerHTML = '<span class="wbs-timepicker-value"></span>' +
+        '<svg class="wbs-timepicker-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M8 4.8V8l2.2 1.3"/></svg>';
+      wrap.appendChild(trigger);
+      var up = { input: input, wrap: wrap, trigger: trigger, valueEl: trigger.querySelector('.wbs-timepicker-value'), label: null };
+      upgrades.push(up);
+      input.__wbsTimeUpgrade = up;
+      syncValue(up);
+      syncDisabled(up);
+      syncHidden(up);
+      mirrorProperty(input, 'value', valueDesc, function () { syncValue(up); });
+      mirrorProperty(input, 'disabled', disabledDesc, function () { syncDisabled(up); });
+      mirrorProperty(input, 'hidden', hiddenDesc, function () { syncHidden(up); });
+      trigger.addEventListener('click', function (e) {
+        e.preventDefault();
+        if (current && current.up === up) closePicker(false);
+        else openPicker(up);
+      });
+      trigger.addEventListener('keydown', function (e) {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          openPicker(up);
+        }
+      });
+      bindLabelFor(input, up);
+    }
+
+    function restoreUpgrade(up) {
+      if (up.wrap && up.wrap.parentNode) {
+        up.wrap.parentNode.insertBefore(up.input, up.wrap);
+        up.wrap.parentNode.removeChild(up.wrap);
+      }
+      up.input.classList.remove('wbs-native-time');
+      up.input.removeAttribute('data-wbs-native-time');
+      if (up.label) up.label.removeAttribute('data-wbs-time-label');
+      try { delete up.input.value; delete up.input.disabled; delete up.input.hidden; } catch (e) {}
+      delete up.input.__wbsTimeUpgrade;
+    }
+
+    function attach(root) {
+      var scope = root && root.querySelectorAll ? root : document;
+      var nodes = scope.querySelectorAll('input[type="time"]:not([data-wbs-native-time])');
+      for (var i = 0; i < nodes.length; i++) upgrade(nodes[i]);
+      if (root && root.matches && root.matches('input[type="time"]:not([data-wbs-native-time])')) upgrade(root);
+      if (!bodyObserver) attachGlobalEvents();
+    }
+
+    function attachGlobalEvents() {
+      ensurePopover();
+      document.addEventListener('pointerdown', onPointerDown, true);
+      document.addEventListener('keydown', onGlobalKeydown, true);
+      window.addEventListener('resize', function () { closePicker(false); });
+      document.addEventListener('scroll', closeOnOutsideScroll, true);
+      bodyObserver = new MutationObserver(function (records) {
+        if (scanQueued) return;
+        var added = [];
+        for (var i = 0; i < records.length; i++) {
+          var rec = records[i];
+          if (rec.type !== 'childList' || !rec.addedNodes.length) continue;
+          for (var j = 0; j < rec.addedNodes.length; j++) {
+            var node = rec.addedNodes[j];
+            if (node.nodeType !== 1) continue;
+            if (node.matches && node.matches(SCOPE)) { added.push(node); continue; }
+            if (node.closest && node.closest(SCOPE)) { added.push(node); continue; }
+            if (node.querySelector && node.querySelector(SCOPE)) { added.push(node); continue; }
+          }
+        }
+        if (!added.length) return;
+        scanQueued = true;
+        Promise.resolve().then(function () {
+          scanQueued = false;
+          for (var k = 0; k < added.length; k++) { try { attach(added[k]); } catch (e) {} }
+        });
+      });
+      bodyObserver.observe(document.body, { childList: true, subtree: true });
+    }
+
+    function destroy() {
+      closePicker(false);
+      if (bodyObserver) { bodyObserver.disconnect(); bodyObserver = null; }
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onGlobalKeydown, true);
+      document.removeEventListener('scroll', closeOnOutsideScroll, true);
+      for (var i = 0; i < upgrades.length; i++) restoreUpgrade(upgrades[i]);
+      upgrades = [];
+      if (popover && popover.parentNode) popover.parentNode.removeChild(popover);
+      popover = null;
+    }
+
+    return { attach: attach, destroy: destroy };
+  }
+
   function registerBuild(instance) {
     if (!instance) return null;
     currentBuild = instance;
@@ -24615,11 +24935,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-panel{position:absolute;right:0;bottom:0;width:720px;max-width:94vw;height:650px;min-height:400px;max-height:calc(100vh - 80px);background:transparent;border:1px solid var(--wb-border-subtle,#f0f0f0);border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.28);display:none;flex-direction:column;overflow:hidden;contain:layout paint style;isolation:isolate;-webkit-app-region:no-drag}',
     '.wbs-panel::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;background:color-mix(in srgb,var(--wb-bg-popover,#fff) 80%,transparent);backdrop-filter:blur(14px) saturate(1.15);-webkit-backdrop-filter:blur(14px) saturate(1.15);pointer-events:none}',
     /* 切页/滚动/拖拽期间临时关闭面板模糊，交互结束再恢复（避免整块 720×650 模糊逐帧重算） */
-    '.wbs-panel.wbs-panel--interacting::before{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}',
     '.wbs-panel.show{display:flex}',
     /* 拖拽调整高度时临时关闭毛玻璃：CodeBuddy 的 IDE 背景更重，逐帧重绘 backdrop-filter 是拉伸掉帧的主因 */
     '.wbs-panel.is-resizing{will-change:height}',
-    '.wbs-panel.is-resizing::before{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}',
     '.wbs-resize-handle{position:absolute;top:0;left:14px;right:14px;z-index:6;height:10px;display:flex;align-items:flex-start;justify-content:center;padding-top:2px;border:0;background:transparent;cursor:ns-resize;touch-action:none;outline:none;-webkit-app-region:no-drag}',
     '.wbs-resize-handle::before{content:"";display:block;width:38px;height:3px;border-radius:999px;background:var(--wb-border-strong,#c8ccd2);opacity:0;transition:opacity .15s ease,background-color .15s ease}',
     '.wbs-resize-handle:hover::before,.wbs-resize-handle:focus-visible::before,.wbs-resize-handle.is-dragging::before{opacity:.72}',
@@ -24754,6 +25072,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-root .wbs-daily-rings:not(.is-login-today){--wbs-badge-bg:var(--wb-bg-tertiary,#f0f0f0);--wbs-badge-fg:var(--wb-icon-tertiary,#999);background:var(--wbs-badge-bg);color:var(--wbs-badge-fg);border-color:transparent;box-shadow:none}.wbs-root .wbs-daily-rings:not(.is-login-today):hover,.wbs-root .wbs-daily-rings:not(.is-login-today)[aria-expanded="true"]{background:var(--wbs-badge-bg);box-shadow:none}',
     '.wbs-root .wbs-daily-rings:focus-visible{outline:2px solid var(--wb-icon-secondary,#666);outline-offset:2px}',
     '.wbs-checkin-tag.fail{background:rgba(239,68,68,.1);color:#dc2626}',
+    ':is(html.cb-dark,html[data-theme="dark"],html[data-wbs-theme-id="dark"],html[data-wbs-theme-id="cyber-purple"],html[data-wbs-theme-id="nebula"],body[data-vscode-theme-name*="dark" i]) .wbs-checkin-tag.fail:not(:where([data-wbs-appearance="light"] *,.wbs-panel-light *)){background:rgba(239,68,68,.18);color:#f87171}',
     '.wbs-model-rate-limit-slot{display:inline-flex;align-items:center;min-width:0}.wbs-model-rate-limit{appearance:none;-webkit-appearance:none;font:inherit;cursor:pointer;transition:background-color .15s,box-shadow .15s,color .15s}.wbs-model-rate-limit:hover,.wbs-model-rate-limit[aria-expanded="true"]{background:color-mix(in srgb,var(--wbs-badge-bg) 84%,white);box-shadow:0 2px 8px rgba(0,0,0,.14)}.wbs-model-rate-limit:focus-visible{outline:2px solid color-mix(in srgb,var(--wbs-badge-bg) 45%,transparent);outline-offset:2px}',
     '.wbs-status-popover.is-rate-limit{width:500px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin}.wbs-status-popover.is-rate-limit-summary{width:360px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin}.wbs-model-rate-limit-detail{grid-template-columns:8px auto minmax(0,1fr);grid-template-areas:"dot kind model" "dot label reset";align-items:center;gap:3px 8px;min-height:31px;padding:6px 9px}.wbs-model-rate-limit-detail>i{grid-area:dot;align-self:start;margin-top:5px}.wbs-model-rate-limit-detail>.wbs-model-rate-limit-kind{grid-area:kind;white-space:nowrap;font-size:10.5px}.wbs-model-rate-limit-detail>.wbs-model-rate-limit-model{grid-area:model;min-width:0;text-align:left;font-size:11px;line-height:1.4;white-space:normal;overflow-wrap:anywhere}.wbs-model-rate-limit-detail>.wbs-model-rate-limit-reset-label{grid-area:label;white-space:nowrap;font-size:10.5px}.wbs-model-rate-limit-detail>.wbs-model-rate-limit-reset{grid-area:reset;min-width:0;text-align:right;font-size:11px;line-height:1.4;white-space:normal;overflow-wrap:anywhere}.wbs-model-rate-limit-detail i.rate-limit{color:var(--wb-color-text-primary,#1f1f1f)}.wbs-model-rate-limit-account-group{padding:7px 0 2px;border-top:1px solid var(--wb-border-subtle,rgba(20,24,32,.1))}.wbs-model-rate-limit-account-group:first-of-type{padding-top:0;border-top:0}.wbs-model-rate-limit-account-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 2px 2px}.wbs-model-rate-limit-account-head strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}.wbs-model-rate-limit-account-head span{flex:0 0 auto;color:var(--wb-icon-tertiary,#7c818b);font-size:10px;white-space:nowrap}.wbs-model-rate-limit-summary-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"model model kind" "label reset reset";align-items:center;gap:3px 8px;min-height:0;margin-top:4px;padding:7px 9px;border:1px solid var(--wb-border-subtle,rgba(20,24,32,.1));border-radius:8px;background:color-mix(in srgb,var(--wb-bg-secondary,#f6f7f8) 72%,transparent)}.wbs-model-rate-limit-summary-row>.wbs-model-rate-limit-model{grid-area:model;min-width:0;text-align:left;font-size:11.5px;line-height:1.4;white-space:normal;overflow-wrap:anywhere}.wbs-model-rate-limit-summary-row>.wbs-model-rate-limit-kind{grid-area:kind;justify-self:end;white-space:nowrap;color:var(--wb-color-text-secondary,#5f6368);font-size:10.5px}.wbs-model-rate-limit-summary-row>.wbs-model-rate-limit-reset-label{grid-area:label;white-space:nowrap;color:var(--wb-color-text-secondary,#5f6368);font-size:10.5px}.wbs-model-rate-limit-summary-row>.wbs-model-rate-limit-reset{grid-area:reset;justify-self:end;min-width:0;text-align:right;font-size:11px;line-height:1.4;white-space:normal;overflow-wrap:anywhere}',
     ':is(html.cb-dark,html[data-theme="dark"],body[data-vscode-theme-name*="dark" i]) .wbs-model-rate-limit:hover,:is(html.cb-dark,html[data-theme="dark"],body[data-vscode-theme-name*="dark" i]) .wbs-model-rate-limit[aria-expanded="true"]{background:rgba(255,255,255,.14);box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 3px 10px rgba(0,0,0,.12)}',
@@ -24957,7 +25276,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-modal.wbs-auto-log-modal{display:grid;grid-template-rows:auto minmax(0,1fr);width:calc(100% - 32px);max-width:680px;height:min(560px,calc(100% - 32px));box-sizing:border-box}.wbs-auto-log-list{display:flex;flex-direction:column;gap:8px;min-height:0;overflow:auto;padding-right:2px}.wbs-auto-log-empty{display:flex;align-items:center;justify-content:center;min-height:160px;color:var(--wb-icon-tertiary,#888);font-size:12px}.wbs-auto-log-run{padding:9px;border:1px solid var(--wb-border-subtle,#ededed);border-radius:9px;background:color-mix(in srgb,var(--wb-bg-secondary,#fff) 30%,transparent)}.wbs-auto-log-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.wbs-auto-log-status{font-size:11px;font-weight:650;color:var(--wb-icon-secondary,#666)}.wbs-auto-log-status.running{color:var(--wb-button-primary-bg,#1f1f1f)}.wbs-auto-log-status.success,.wbs-auto-log-status.failed{color:var(--wb-icon-secondary,#666)}.wbs-auto-log-time{color:var(--wb-icon-tertiary,#888);font-size:10px}.wbs-auto-log-facts{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:5px;color:var(--wb-icon-tertiary,#888);font-size:10px}.wbs-auto-log-note{margin-top:7px;padding:6px 8px;border-radius:7px;background:var(--wb-bg-tertiary,#f5f5f5);color:var(--wb-color-text-secondary,#666);font-size:11px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}.wbs-auto-log-output{max-height:180px;margin:7px 0 0;padding:7px 8px;overflow:auto;border:1px solid var(--wb-border-subtle,#ededed);border-radius:7px;background:var(--wb-bg-tertiary,#f5f5f5);color:var(--wb-color-text-primary,#1f1f1f);font:10px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}',
     '.wbs-modal.wbs-auto-cap-modal{display:flex;flex-direction:column;width:calc(100% - 24px);max-width:none;height:min(560px,calc(100% - 28px));box-sizing:border-box}.wbs-auto-protocol{flex:1;min-height:0;margin:0 0 12px;padding:10px;overflow:auto;border:1px solid var(--wb-border-subtle,#ededed);border-radius:8px;background:var(--wb-bg-tertiary,#f5f5f5);color:var(--wb-color-text-primary,#1f1f1f);font:10.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}',
     'html.cb-dark .wbs-auto-row,html[data-theme="dark"] .wbs-auto-row,body[data-vscode-theme-name*="dark" i] .wbs-auto-row{background:color-mix(in srgb,var(--wb-bg-secondary,#202126) 50%,transparent)}html.cb-dark .wbs-auto-status.off,html[data-theme="dark"] .wbs-auto-status.off,body[data-vscode-theme-name*="dark" i] .wbs-auto-status.off{background:rgba(255,255,255,.08)}html.cb-dark .wbs-auto-protocol,html[data-theme="dark"] .wbs-auto-protocol,body[data-vscode-theme-name*="dark" i] .wbs-auto-protocol,html.cb-dark .wbs-auto-log-output,html[data-theme="dark"] .wbs-auto-log-output,body[data-vscode-theme-name*="dark" i] .wbs-auto-log-output{background:rgba(255,255,255,.06)}html.cb-dark .wbs-auto-log-run,html[data-theme="dark"] .wbs-auto-log-run,body[data-vscode-theme-name*="dark" i] .wbs-auto-log-run,html.cb-dark .wbs-auto-discovery-item,html[data-theme="dark"] .wbs-auto-discovery-item,body[data-vscode-theme-name*="dark" i] .wbs-auto-discovery-item{background:color-mix(in srgb,var(--wb-bg-secondary,#202126) 50%,transparent)}html.cb-dark .wbs-auto-field input,html.cb-dark .wbs-auto-field select,html.cb-dark .wbs-auto-field textarea,html.cb-dark .wbs-auto-discovery-search,html[data-theme="dark"] .wbs-auto-field input,html[data-theme="dark"] .wbs-auto-field select,html[data-theme="dark"] .wbs-auto-field textarea,html[data-theme="dark"] .wbs-auto-discovery-search,body[data-vscode-theme-name*="dark" i] .wbs-auto-field input,body[data-vscode-theme-name*="dark" i] .wbs-auto-field select,body[data-vscode-theme-name*="dark" i] .wbs-auto-field textarea,body[data-vscode-theme-name*="dark" i] .wbs-auto-discovery-search{background:var(--wb-bg-popover,#202126);border-color:var(--wb-border-subtle,rgba(255,255,255,.18));color:var(--wb-color-text-primary,#f2f3f5)}',
-    '.wbs-auto-schedule{margin-top:5px}.wbs-auto-schedule [hidden]{display:none!important}.wbs-auto-weekdays{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;flex-basis:100%}.wbs-auto-schedule select{width:auto;max-width:100%;height:28px;padding:3px 7px;border:1px solid var(--wb-border-default,#ddd);border-radius:7px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit}.wbs-auto-schedule input[type="time"]{width:106px;height:28px;padding:3px 6px}.wbs-auto-schedule input[type="datetime-local"]{width:205px;max-width:100%;height:28px;padding:3px 6px}.wbs-auto-schedule label{max-width:100%}.wbs-auto-schedule-hint{flex-basis:100%;font-size:10px;color:var(--wb-color-text-secondary,#666);line-height:1.45}.wbs-auto-schedule select:focus-visible{outline:2px solid var(--wb-button-primary-bg,#1f1f1f);outline-offset:1px}',
+    '.wbs-auto-schedule{margin-top:5px}.wbs-auto-schedule [hidden]{display:none!important}.wbs-auto-weekdays{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;flex-basis:100%}.wbs-auto-schedule select{width:auto;max-width:100%;height:28px;padding:3px 7px;border:1px solid var(--wb-border-default,#ddd);border-radius:7px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit}.wbs-auto-schedule input[type="time"]{width:106px;height:28px;padding:3px 6px}.wbs-auto-schedule .wbs-timepicker-trigger{width:106px;height:28px;padding:3px 6px}.wbs-auto-schedule input[type="datetime-local"]{width:205px;max-width:100%;height:28px;padding:3px 6px}.wbs-auto-schedule label{max-width:100%}.wbs-auto-schedule-hint{flex-basis:100%;font-size:10px;color:var(--wb-color-text-secondary,#666);line-height:1.45}.wbs-auto-schedule select:focus-visible{outline:2px solid var(--wb-button-primary-bg,#1f1f1f);outline-offset:1px}',
     '.wbs-auto-check input,.wbs-auto-trigger-options input[type="checkbox"],.wbs-auto-schedule input[type="checkbox"]{appearance:none;-webkit-appearance:none;display:inline-grid;place-content:center;flex:0 0 14px;width:14px;height:14px;margin:0;padding:0;border:1px solid var(--wb-border-default,#bbb);border-radius:4px;background:var(--wb-bg-popover,#fff);cursor:pointer}.wbs-auto-check input:checked,.wbs-auto-trigger-options input[type="checkbox"]:checked,.wbs-auto-schedule input[type="checkbox"]:checked{background:var(--wb-button-primary-bg,#1f1f1f);border-color:var(--wb-button-primary-bg,#1f1f1f)}.wbs-auto-check input:checked:after,.wbs-auto-trigger-options input[type="checkbox"]:checked:after,.wbs-auto-schedule input[type="checkbox"]:checked:after{content:"";width:6px;height:3px;border-left:1.5px solid var(--wb-button-primary-fg,#fff);border-bottom:1.5px solid var(--wb-button-primary-fg,#fff);transform:translateY(-1px) rotate(-45deg)}.wbs-auto-check input:focus-visible,.wbs-auto-trigger-options input[type="checkbox"]:focus-visible,.wbs-auto-schedule input[type="checkbox"]:focus-visible{outline:2px solid var(--wb-button-primary-bg,#1f1f1f);outline-offset:2px}',
     /* 免打扰：标题行右置批量开关 + 三列 grid 对齐（标题/小标题/开关，所有小标题左对齐） */
     '.wbs-nd-head{display:flex;align-items:center;gap:6px}',
@@ -25376,12 +25695,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-theme-schedule-coords{display:grid;grid-template-columns:84px 84px minmax(0,1fr);align-items:center;gap:6px;margin-top:2px}',
     '.wbs-theme-schedule-hint{font-size:11px;color:var(--wb-icon-tertiary,#888);line-height:1.3}',
     '.wbs-theme-schedule-label{font-size:12px;color:var(--wb-color-text-secondary,var(--wb-icon-secondary,#666));font-weight:500}',
-    '.wbs-theme-schedule-row input[type="time"],.wbs-theme-schedule-row select,.wbs-theme-schedule-coords input[type="number"]{height:28px;padding:0 8px;border:1px solid var(--wb-border-secondary,var(--wb-border-subtle,rgba(0,0,0,.14)));border-radius:8px;background:var(--wb-bg-secondary,var(--wb-bg-tertiary,#f5f5f5));color:var(--wb-color-text-primary,#1f1f1f);font-size:12px;font-family:inherit;outline:none;min-width:0}',
-    '.wbs-theme-schedule-row input[type="time"]:focus-visible,.wbs-theme-schedule-row select:focus-visible,.wbs-theme-schedule-coords input[type="number"]:focus-visible{border-color:var(--wb-button-primary-bg,#1f1f1f)}',
-    '#wbs-glass-card select,#wbs-glass-card input[type="color"],.wbs-theme-schedule-row select,#wbs-glass-card .wbs-select-trigger,.wbs-theme-schedule-row .wbs-select-trigger{box-sizing:border-box;height:28px;padding:0 8px;border:1px solid color-mix(in srgb,var(--wb-button-primary-bg,var(--wb-color-text-primary)) 55%,transparent) !important;border-radius:8px !important;background:color-mix(in srgb,var(--wb-button-primary-bg,var(--wb-color-text-primary)) 24%,var(--wb-bg-popover,#fff)) !important;color:var(--wb-color-text-primary,#1f1f1f);font-size:12px;font-family:inherit;outline:none;cursor:pointer}',
+    '.wbs-theme-schedule-row input[type="time"],.wbs-theme-schedule-row .wbs-timepicker-trigger,.wbs-theme-schedule-row select,.wbs-theme-schedule-coords input[type="number"]{height:28px;padding:0 8px;border:1px solid var(--wb-border-secondary,var(--wb-border-subtle,rgba(0,0,0,.14)));border-radius:8px;background:var(--wb-bg-secondary,var(--wb-bg-tertiary,#f5f5f5));color:var(--wb-color-text-primary,#1f1f1f);font-size:12px;font-family:inherit;outline:none;min-width:0}',
+    '.wbs-theme-schedule-row input[type="time"]:focus-visible,.wbs-theme-schedule-row .wbs-timepicker-trigger:focus-visible,.wbs-theme-schedule-row select:focus-visible,.wbs-theme-schedule-coords input[type="number"]:focus-visible{border-color:var(--wb-button-primary-bg,#1f1f1f)}',
+    '#wbs-glass-card select,#wbs-glass-card input[type="color"],.wbs-theme-schedule-row select,#wbs-glass-card .wbs-select-trigger,.wbs-theme-schedule-row .wbs-select-trigger,.wbs-theme-schedule-row .wbs-timepicker-trigger{box-sizing:border-box;height:28px;padding:0 8px;border:1px solid color-mix(in srgb,var(--wb-button-primary-bg,var(--wb-color-text-primary)) 55%,transparent) !important;border-radius:8px !important;background:color-mix(in srgb,var(--wb-button-primary-bg,var(--wb-color-text-primary)) 24%,var(--wb-bg-popover,#fff)) !important;color:var(--wb-color-text-primary,#1f1f1f);font-size:12px;font-family:inherit;outline:none;cursor:pointer}',
     '#wbs-glass-card .wbs-select-trigger,.wbs-theme-schedule-row .wbs-select-trigger{padding:0 24px 0 9px;display:inline-flex;align-items:center;gap:6px;max-width:100%}',
     '#wbs-glass-card .wbs-select-arrow,.wbs-theme-schedule-row .wbs-select-arrow{color:var(--wb-button-primary-bg,var(--wb-color-text-primary))}',
-    '#wbs-glass-card select:focus-visible,#wbs-glass-card input[type="color"]:focus-visible,#wbs-glass-card .wbs-select-trigger:focus-visible,.wbs-theme-schedule-row .wbs-select-trigger:focus-visible{border-color:var(--wb-button-primary-bg,#1f1f1f)}',
+    '#wbs-glass-card select:focus-visible,#wbs-glass-card input[type="color"]:focus-visible,#wbs-glass-card .wbs-select-trigger:focus-visible,.wbs-theme-schedule-row .wbs-select-trigger:focus-visible,.wbs-theme-schedule-row .wbs-timepicker-trigger:focus-visible{border-color:var(--wb-button-primary-bg,#1f1f1f)}',
     /* 背景图来源切换（WorkDaddy 壁纸 / 自定义背景图） */
     '.wbs-bg-source{display:flex;background:var(--wb-bg-tertiary,#f0f0f0);border-radius:10px;padding:3px;gap:3px;margin-bottom:8px}',
     '.wbs-bg-src{flex:1;padding:6px 4px;border:none;border-radius:8px;background:transparent;color:var(--wb-icon-secondary,#666);font-size:12px;font-weight:600;cursor:pointer;transition:all .15s;font-family:inherit;white-space:nowrap}',
@@ -25711,13 +26030,43 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-select-option:hover:not(:disabled),.wbs-select-option.is-active:not(:disabled){background:var(--wb-bg-hover,rgba(127,127,127,.14))}',
     '.wbs-select-option.is-disabled{opacity:.48;cursor:default}',
     '.wbs-select-option:focus-visible{outline:none}',
+    // 自定义时间选择器：官方 TimePicker 风格（触发器 + 小时/分钟双列滚轮 + 此刻/确定）
+    '.wbs-native-time{display:none!important}',
+    '.wbs-timepicker{display:inline-flex;position:relative;flex:none;min-width:0;max-width:100%;vertical-align:middle}',
+    '.wbs-timepicker[hidden]{display:none!important}',
+    '.wbs-timepicker-trigger{display:inline-flex;align-items:center;justify-content:space-between;gap:6px;box-sizing:border-box;width:96px;max-width:100%;height:28px;padding:0 8px;border:1px solid var(--wb-border-subtle,rgba(20,24,32,.14));border-radius:8px;background:var(--wb-bg-secondary,var(--wb-bg-tertiary,#f5f5f5));color:var(--wb-color-text-primary,#1f1f1f);font-family:inherit;font-size:12px;line-height:1.2;text-align:left;cursor:pointer;transition:border-color .15s,background .15s,box-shadow .15s}',
+    '.wbs-timepicker-trigger:hover{border-color:var(--wb-border-hover,rgba(20,24,32,.26))}',
+    '.wbs-timepicker-trigger:focus-visible,.wbs-timepicker-trigger.is-open{outline:none;border-color:var(--wb-button-primary-bg,#1f1f1f)}',
+    '.wbs-timepicker-trigger:disabled{opacity:.6;cursor:default}',
+    '.wbs-timepicker-value{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}',
+    '.wbs-timepicker-icon{flex:0 0 auto;width:14px;height:14px;opacity:.58}',
+    '.wbs-timepicker-popover{position:fixed;z-index:2147483647;box-sizing:border-box;width:184px;padding:6px;border:1px solid var(--wb-border-subtle,rgba(20,24,32,.14));border-radius:11px;background:color-mix(in srgb,var(--wb-bg-popover,#fff) 96%,transparent);color:var(--wb-color-text-primary,#1f1f1f);box-shadow:0 16px 42px rgba(20,24,32,.18),inset 0 1px 0 rgba(255,255,255,.5);backdrop-filter:blur(20px) saturate(1.15);-webkit-backdrop-filter:blur(20px) saturate(1.15);font:12px/1.45 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}',
+    '.wbs-timepicker-popover[hidden]{display:none!important}',
+    '.wbs-timepicker-panel{display:flex;flex-direction:column;gap:6px}',
+    '.wbs-timepicker-columns{display:flex;gap:4px;height:196px;min-height:0}',
+    '.wbs-timepicker-col{position:relative;flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;padding:2px 0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}',
+    '.wbs-timepicker-col::-webkit-scrollbar{width:0;display:none}',
+    '.wbs-timepicker-cell{flex:0 0 auto;display:flex;align-items:center;justify-content:center;height:28px;padding:0 6px;border:none;border-radius:7px;background:transparent;color:inherit;font:inherit;cursor:pointer;transition:background-color .12s}',
+    '.wbs-timepicker-cell:hover{background:var(--wb-bg-hover,rgba(127,127,127,.14))}',
+    '.wbs-timepicker-cell.is-selected{background:var(--wb-bg-active,rgba(127,127,127,.2));font-weight:600}',
+    '.wbs-timepicker-cell:focus-visible{outline:2px solid var(--wb-accent-blue,#4f86ff);outline-offset:-2px}',
+    '.wbs-timepicker-footer{display:flex;align-items:center;justify-content:space-between;gap:6px;padding-top:6px;border-top:1px solid var(--wb-border-subtle,rgba(20,24,32,.1))}',
+    '.wbs-timepicker-now,.wbs-timepicker-confirm{height:28px;min-width:64px;padding:0 10px;border:none;border-radius:7px;font-family:inherit;font-size:12px;cursor:pointer}',
+    '.wbs-timepicker-now{background:transparent;color:var(--wb-color-text-primary,#1f1f1f);text-align:left}',
+    '.wbs-timepicker-now:hover{background:var(--wb-bg-hover,rgba(127,127,127,.14))}',
+    '.wbs-timepicker-confirm{background:var(--wb-button-primary-bg,#1f1f1f);color:var(--wb-button-primary-fg,#fff);font-weight:600}',
+    '.wbs-timepicker-confirm:hover{background:var(--wb-button-primary-bg-hover,#333)}',
     'html.cb-dark .wbs-select-menu,html[data-theme="dark"] .wbs-select-menu,body[data-vscode-theme-name*="dark" i] .wbs-select-menu{color-scheme:dark;background:color-mix(in srgb,var(--wb-bg-popover,#202126) 88%,transparent);border-color:var(--wb-border-subtle,rgba(255,255,255,.14));color:var(--wb-color-text-primary,#f2f3f5);box-shadow:0 14px 38px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.08)}',
+    'html.cb-dark .wbs-timepicker-popover,html[data-theme="dark"] .wbs-timepicker-popover,body[data-vscode-theme-name*="dark" i] .wbs-timepicker-popover{color-scheme:dark;background:color-mix(in srgb,var(--wb-bg-popover,#202126) 88%,transparent);border-color:var(--wb-border-subtle,rgba(255,255,255,.14));color:var(--wb-color-text-primary,#f2f3f5);box-shadow:0 14px 38px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.08)}',
+    'html.cb-dark .wbs-timepicker-trigger,html[data-theme="dark"] .wbs-timepicker-trigger,body[data-vscode-theme-name*="dark" i] .wbs-timepicker-trigger{color-scheme:dark}',
     'html.cb-dark .wbs-select-option .wbs-select-check,html[data-theme="dark"] .wbs-select-option .wbs-select-check,body[data-vscode-theme-name*="dark" i] .wbs-select-option .wbs-select-check{color:var(--wb-color-accent-brand,#00C29A)}',
     // nebula 漏网玻璃面与圆角：放在常驻样式末尾，避免被先前的深色实底规则压回实心色
     'html[data-wbs-theme-id="nebula"] :is(.wbs-bg-upload,.wbs-video-upload,.wbs-wp-thumb,.wbs-telemetry-tooltip){background-color:var(--wbs-glass-card,color-mix(in srgb,var(--wb-bg-primary,#0a0a0a) 62%,transparent)) !important;backdrop-filter:blur(10px) saturate(1.15) !important;-webkit-backdrop-filter:blur(10px) saturate(1.15) !important}html[data-wbs-theme-id="nebula"] :is(.wbs-status-popover,.wbs-modal){background-color:var(--wbs-glass-popover,color-mix(in srgb,var(--wb-bg-popover,#111113) 72%,transparent)) !important;backdrop-filter:blur(12px) saturate(1.15) !important;-webkit-backdrop-filter:blur(12px) saturate(1.15) !important}html[data-wbs-theme-id="nebula"] .wbs-session-usage-popover{background-color:color-mix(in srgb,#0a0a0a 72%,transparent) !important;backdrop-filter:blur(12px) saturate(1.15) !important;-webkit-backdrop-filter:blur(12px) saturate(1.15) !important}html[data-wbs-theme-id="nebula"] :is(.wbs-wp-thumb,.wbs-bg-upload,.wbs-video-upload){border-radius:12px !important;overflow:hidden}html[data-wbs-theme-id="nebula"] :is(.wbs-session-usage-popover,.wbs-status-popover,.wbs-credit-summary-popover){border-radius:12px !important}',
     // nebula 统一控件玻璃：面板已有单层 blur(20px)，内部按钮/输入框/标签/分组卡只叠浅磨砂与细描边，
     // 避免一部分深实色、一部分全透明造成观感割裂，也不产生多层 backdrop-filter 叠加。
     'html[data-wbs-theme-id="nebula"] .wbs-panel{--wbs-sess-surface:color-mix(in srgb,#ffffff 9%,transparent);--wbs-sess-surface-hover:color-mix(in srgb,#ffffff 15%,transparent);--wbs-sess-group-surface:color-mix(in srgb,#ffffff 4%,transparent)}',
+    'html[data-wbs-theme-id="nebula"] .wbs-timepicker-popover{background:var(--wbs-glass-popover,color-mix(in srgb,var(--wb-bg-popover,#111113) 72%,transparent)) !important;border-color:var(--wb-border-subtle,rgba(255,255,255,.18)) !important;color:var(--wb-color-text-primary,#f2f2f4)}',
+    'html[data-wbs-theme-id="nebula"] .wbs-timepicker-trigger{background:var(--wbs-sess-surface) !important;border-color:rgba(255,255,255,.14) !important;box-shadow:inset 0 1px 0 rgba(255,255,255,.06) !important;color:var(--wb-color-text-primary,#f2f2f4) !important;backdrop-filter:none !important;-webkit-backdrop-filter:none !important}',
     'html[data-wbs-theme-id="nebula"] :is(.wbs-sess-bbtn,.wbs-sess-search-input,.wbs-usage-segment,.wbs-theme-seg,.wbs-model-tabs,.wbs-sess-seg-btn.active,.wbs-usage-segment button.active,.wbs-sess-group-type,.wbs-sess-group-account,.wbs-sess-group-count,.wbs-select-trigger){background:var(--wbs-sess-surface) !important;background-color:var(--wbs-sess-surface) !important;border-color:rgba(255,255,255,.14) !important;backdrop-filter:none !important;-webkit-backdrop-filter:none !important;box-shadow:inset 0 1px 0 rgba(255,255,255,.06) !important;color:var(--wb-color-text-primary,#f2f2f4) !important}',
     'html[data-wbs-theme-id="nebula"] :is(.wbs-sess-bbtn:hover,.wbs-sess-seg-btn.active:hover,.wbs-select-trigger:hover,.wbs-usage-segment button:hover){background:var(--wbs-sess-surface-hover) !important;background-color:var(--wbs-sess-surface-hover) !important;color:var(--wb-color-text-primary,#f2f2f4) !important}',
     'html[data-wbs-theme-id="nebula"] .wbs-sess-group{background:var(--wbs-sess-group-surface) !important;background-color:var(--wbs-sess-group-surface) !important;border-color:rgba(255,255,255,.12) !important;backdrop-filter:none !important;-webkit-backdrop-filter:none !important}',

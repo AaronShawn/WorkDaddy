@@ -25,6 +25,19 @@ const CLIENT_TARGETS = [
   { key: 'codebuddy', name: 'WorkBuddy Code（CodeBuddy）', dataRoot: path.join(os.homedir(), '.codebuddy') },
 ];
 
+// 四个 WorkDaddy 发行版各自只暴露自己对应客户端的更新开关。
+const PROFILE_TARGET_KEYS = {
+  'workbuddy-cn': 'workbuddy',
+  'workbuddy-ai': 'workbuddy-ai',
+  'codebuddy-cn': 'codebuddy',
+  'codebuddy-intl': 'codebuddy',
+};
+
+function targetKeyForProfile(profileId) {
+  const key = String(profileId || '').trim().toLowerCase();
+  return PROFILE_TARGET_KEYS[key] || '';
+}
+
 function endpointFileFor(target) {
   return path.join(target.dataRoot, 'cache', 'update-endpoint.json');
 }
@@ -56,8 +69,11 @@ function writeState(stateDir, targets) {
 
 // 单例守卫器：daemon 存续期间对所有已启用目标做轮询守卫。客户端原子替换
 // update-endpoint.json 时 fs.watch 可能失效，所以用固定间隔轮询内容。
-function createClientUpdateGuard({ stateDir, targets: targetOverrides, log = () => {}, now = () => Date.now() }) {
-  const targets = Array.isArray(targetOverrides) && targetOverrides.length ? targetOverrides : CLIENT_TARGETS;
+function createClientUpdateGuard({ stateDir, targets: targetOverrides, profileId, log = () => {}, now = () => Date.now() }) {
+  const available = Array.isArray(targetOverrides) && targetOverrides.length ? targetOverrides : CLIENT_TARGETS;
+  const hasProfile = profileId !== undefined && profileId !== null && String(profileId).trim() !== '';
+  const profileTargetKey = hasProfile ? targetKeyForProfile(profileId) : '';
+  const targets = hasProfile ? available.filter((target) => target.key === profileTargetKey) : available;
   const timers = new Set();
   let running = false;
   let stopped = false;
@@ -157,4 +173,4 @@ function createClientUpdateGuard({ stateDir, targets: targetOverrides, log = () 
   return { resume, setEnabled, listTargets, stop, get running() { return running; }, HOOK_ENDPOINT };
 }
 
-module.exports = { createClientUpdateGuard, CLIENT_TARGETS, HOOK_ENDPOINT, endpointFileFor, readEndpoint, readState, writeState, GUARD_STATE_FILE };
+module.exports = { createClientUpdateGuard, CLIENT_TARGETS, PROFILE_TARGET_KEYS, targetKeyForProfile, HOOK_ENDPOINT, endpointFileFor, readEndpoint, readState, writeState, GUARD_STATE_FILE };

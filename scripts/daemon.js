@@ -763,18 +763,23 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         新增「客户端自动更新」禁用（update-endpoint 守卫，恢复式拦截）与
 //         「额度窗口锚定」（目标恢复时刻到点提醒，存 wbs.quotaAnchor 域）；
 //         合并 PR #63（隐藏消息红点与手机 App 引导横幅开关）。
+// 1.17.4：修复面板上下滚动/切页/拖拽高度时背景短暂变透明（不再临时关闭面板毛玻璃）；
+//         「客户端自动更新」简化为单个「禁用更新」开关且每个发行版只展示自己的客户端；
+//         时间选择统一为官方 TimePicker 风格的自定义 UI（小时/分钟双列 + 此刻/确定）；
+//         免费模型额度徽标改为按可用模型数汇总（不再因单个模型耗尽显示 0%），未使用模型显示「今日未使用」。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.17.3';
-const DAEMON_BUILD_ID = 'release-1.17.3-update-guard-anchor-model-menu';
+const DAEMON_VERSION = '1.17.4';
+const DAEMON_BUILD_ID = 'release-1.17.4-scroll-blur-update-switch-timepicker';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
   dataDir: sharedDataDir(),
   runtime: { version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform },
 });
-// 禁用 WorkBuddy / WorkBuddy Code 客户端自动更新的守卫器（跨客户端共享数据目录）。
+// 禁用当前 WorkDaddy 发行版对应客户端自动更新的守卫器（跨客户端共享状态目录，但每个版本只管理自己的客户端）。
 const CLIENT_UPDATE_GUARD = createClientUpdateGuard({
   stateDir: sharedDataDir(),
+  profileId: PROFILE.id,
   log: (...args) => log(...args),
 });
 const HOST = '127.0.0.1';

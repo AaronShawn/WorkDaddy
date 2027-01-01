@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { createClientUpdateGuard, HOOK_ENDPOINT } = require('../scripts/client-update-guard.js');
+const { createClientUpdateGuard, HOOK_ENDPOINT, targetKeyForProfile, PROFILE_TARGET_KEYS } = require('../scripts/client-update-guard.js');
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-update-guard-'));
@@ -58,9 +58,47 @@ test('enable fails for a client that never wrote an endpoint cache', t => {
   assert.throws(() => guard.setEnabled('unknown', true), /未知/);
 });
 
+test('each WorkDaddy profile only exposes its own client update target', t => {
+  assert.deepEqual(PROFILE_TARGET_KEYS, {
+    'workbuddy-cn': 'workbuddy',
+    'workbuddy-ai': 'workbuddy-ai',
+    'codebuddy-cn': 'codebuddy',
+    'codebuddy-intl': 'codebuddy',
+  });
+  for (const profileId of Object.keys(PROFILE_TARGET_KEYS)) {
+    assert.equal(targetKeyForProfile(profileId), PROFILE_TARGET_KEYS[profileId]);
+  }
+  assert.equal(targetKeyForProfile('unknown'), '');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-update-guard-profile-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const clientRoot = path.join(root, 'client');
+  fs.mkdirSync(path.join(clientRoot, 'cache'), { recursive: true });
+  fs.writeFileSync(path.join(clientRoot, 'cache', 'update-endpoint.json'), JSON.stringify({ endpoint: 'https://www.workbuddy.example' }));
+  const targets = [
+    { key: 'workbuddy', name: 'CN', dataRoot: path.join(root, 'cn') },
+    { key: 'workbuddy-ai', name: 'AI', dataRoot: clientRoot },
+    { key: 'codebuddy', name: 'Code', dataRoot: path.join(root, 'code') },
+  ];
+  const aiGuard = createClientUpdateGuard({ stateDir: path.join(root, 'state-ai'), targets, profileId: 'workbuddy-ai' });
+  const aiTargets = aiGuard.listTargets();
+  assert.equal(aiTargets.length, 1);
+  assert.equal(aiTargets[0].key, 'workbuddy-ai');
+  assert.equal(aiTargets[0].installed, true);
+  assert.throws(() => aiGuard.setEnabled('workbuddy', true), /未知的客户端更新目标/);
+  assert.equal(aiGuard.setEnabled('workbuddy-ai', true)[0].currentEndpoint, HOOK_ENDPOINT);
+  aiGuard.stop();
+  const codeGuard = createClientUpdateGuard({ stateDir: path.join(root, 'state-code'), targets, profileId: 'codebuddy-intl' });
+  assert.deepEqual(codeGuard.listTargets().map((item) => item.key), ['codebuddy']);
+  codeGuard.stop();
+  const unknownGuard = createClientUpdateGuard({ stateDir: path.join(root, 'state-unknown'), targets, profileId: 'unknown' });
+  assert.deepEqual(unknownGuard.listTargets(), []);
+  unknownGuard.stop();
+});
+
 test('daemon routes expose the guard and quota anchor with safe defaults', () => {
   const daemon = fs.readFileSync(path.join(__dirname, '../scripts/daemon.js'), 'utf8');
   assert.match(daemon, /const \{ createClientUpdateGuard \} = require\('\.\/client-update-guard\.js'\);/);
+  assert.match(daemon, /createClientUpdateGuard\(\{[\s\S]{0,160}?profileId: PROFILE\.id/);
   assert.match(daemon, /if \(req\.method === 'GET' && p === '\/api\/client-update-guard'\)/);
   assert.match(daemon, /if \(req\.method === 'POST' && p === '\/api\/client-update-guard'\)/);
   assert.match(daemon, /CLIENT_UPDATE_GUARD\.resume\(\)/);
@@ -72,12 +110,14 @@ test('daemon routes expose the guard and quota anchor with safe defaults', () =>
   assert.doesNotMatch(daemon, /HOOK_ENDPOINT: '\s*$/, 'hook endpoint must not be empty');
 });
 
-test('panel exposes update-guard rows and quota-anchor card with i18n and deduped due toast', () => {
+test('panel exposes a single disable-update switch and quota-anchor card with i18n and deduped due toast', () => {
   const inject = fs.readFileSync(path.join(__dirname, '../scripts/inject.js'), 'utf8');
   assert.match(inject, /id="wbs-update-guard-card"/);
-  assert.match(inject, /id="wbs-update-guard-list"/);
+  assert.match(inject, /id="wbs-update-guard-enabled"/);
+  assert.doesNotMatch(inject, /id="wbs-update-guard-list"/, 'only the current client switch is shown, not a multi-client list');
+  assert.match(inject, /'禁用更新': 'Disable updates'/);
+  assert.match(inject, /'阻止客户端自动更新，不影响登录与对话': '/);
   assert.match(inject, /api\('\/api\/client-update-guard'/);
-  assert.match(inject, /'已拦截更新检查，原更新源已备份': '/);
   assert.match(inject, /'已禁用客户端自动更新': '/);
   assert.match(inject, /id="wbs-quota-anchor-enabled"/);
   assert.match(inject, /id="wbs-quota-anchor-time"/);
@@ -88,4 +128,18 @@ test('panel exposes update-guard rows and quota-anchor card with i18n and dedupe
   const toastBlock = inject.match(/if \(d\.quotaAnchor && d\.quotaAnchor\.due\) \{[\s\S]{0,900}?\} catch \(_\) \{\}/);
   assert.ok(toastBlock, 'due toast is deduped per day via localStorage');
   assert.match(toastBlock[0], /localStorage\.getItem\(anchorKey\) !== today/);
+});
+
+test('panel time inputs use one shared custom time picker UI', () => {
+  const inject = fs.readFileSync(path.join(__dirname, '../scripts/inject.js'), 'utf8');
+  assert.match(inject, /function createWbsTimePickerEnhancer\(\)/);
+  assert.match(inject, /var timePickerEnhancer = createWbsTimePickerEnhancer\(\);/);
+  assert.match(inject, /\.wbs-timepicker-popover\{/);
+  assert.match(inject, /\.wbs-timepicker-trigger\{/);
+  assert.match(inject, /wbs-timepicker-now/);
+  assert.match(inject, /wbs-timepicker-confirm/);
+  assert.match(inject, /'此刻': '/);
+  assert.match(inject, /'选择小时': '/);
+  assert.match(inject, /'选择分钟': '/);
+  assert.equal(inject.split('class="wbs-timepicker-cell"').length - 1, 2, 'hour/minute cells are rendered by the shared picker');
 });

@@ -104,14 +104,62 @@ test('daemon reads signed-out account tokens from encrypted backup without chang
   }
 });
 
+test('free quota badge summarizes per-model availability and popover clarifies unused models', () => {
+  const start = injectSource.indexOf('    function freeQuotaModelsForAccount(account) {');
+  const end = injectSource.indexOf('    function creditBlockHtml(credits, segments, account) {');
+  assert.ok(start > 0 && end > start, 'free quota UI block found');
+  const ctx = {
+    state: {
+      freeQuotaByUid: {
+        u1: {
+          models: [
+            { model: 'hy4.1-flash', remainPercent: 100, resetAt: 0 },
+            { model: 'deepseek-v4.1-flash', remainPercent: 0, resetAt: 1798819447000 },
+            { model: 'glm-5.3-flash', remainPercent: 100, resetAt: 0 },
+          ],
+        },
+        u2: {
+          models: [
+            { model: 'deepseek-v4.1-flash', remainPercent: 0, resetAt: 1798819447000 },
+            { model: 'glm-5.3-flash', remainPercent: 0, resetAt: 1798858683000 },
+          ],
+        },
+      },
+    },
+    WBS_LANGUAGE: 'zh',
+    wbsTranslateString: (value) => value,
+    esc: (value) => String(value == null ? '' : value),
+    escAttr: (value) => String(value == null ? '' : value),
+    fmtDateTimeSeconds: () => '2027-01-02 15:27:47',
+    fmtCreditExpiry: () => '剩余 23 小时',
+  };
+  vm.runInNewContext(injectSource.slice(start, end) + '\nthis.__badge = freeQuotaBadgeHtml; this.__popover = freeQuotaPopoverHtml;', ctx);
+  const badge = ctx.__badge({ uid: 'u1' });
+  assert.match(badge, /免费额度 2\/3 可用/, 'one exhausted model must not collapse the whole badge to 0%');
+  assert.match(badge, /wbs-checkin-tag ok/);
+  assert.match(badge, /剩余 100%/);
+  const exhaustedBadge = ctx.__badge({ uid: 'u2' });
+  assert.match(exhaustedBadge, /免费额度已用完/);
+  assert.match(exhaustedBadge, /wbs-checkin-tag fail/);
+  const popover = ctx.__popover({ uid: 'u1' });
+  assert.match(popover, /剩余 100%/);
+  assert.match(popover, /今日未使用/);
+  assert.match(popover, /剩余 0%/);
+  assert.match(popover, /2027-01-02 15:27:47/);
+  assert.doesNotMatch(popover, /时间未知/, 'unused 100% model must not show unknown reset time');
+});
+
 test('daemon exposes all-accounts free quota route and panel renders a per-account badge', () => {
   assert.match(daemonSource, /if \(req\.method === 'GET' && p === '\/api\/model-quota\/all'\)/);
   assert.match(daemonSource, /modelQuotaService\.resolveAllAccounts\(\)/);
   assert.match(daemonSource, /readAnyAccountToken: readAnyAccountBackupTokenForQuota/);
-  assert.match(daemonSource, /const DAEMON_VERSION = '1\.17\.3';/);
+  assert.match(daemonSource, /const DAEMON_VERSION = '1\.17\.4';/);
   assert.match(injectSource, /api\('\/api\/model-quota\/all'\)/);
   assert.match(injectSource, /function freeQuotaBadgeHtml\(a\)/);
   assert.match(injectSource, /function freeQuotaPopoverHtml\(account\)/);
   assert.match(injectSource, /node\.classList\.contains\('wbs-free-quota'\)/);
   assert.match(injectSource, /\+ freeQuotaBadge \+ invalidAuthBadge/);
+  assert.match(injectSource, /'免费额度 \{n\}\/\{total\} 可用': '/);
+  assert.match(injectSource, /'免费额度已用完': '/);
+  assert.match(injectSource, /'今日未使用': '/);
 });

@@ -29,8 +29,8 @@ test('panel glass is a single blur layer isolated from panel content', () => {
   assert.match(glass, /pointer-events:none/);
   assert.match(glass, /background:color-mix\(in srgb,var\(--wb-bg-popover,#fff\) 80%,transparent\)/);
 
-  assert.match(inject, /\.wbs-panel\.wbs-panel--interacting::before\{backdrop-filter:none!important/);
-  assert.match(inject, /\.wbs-panel\.is-resizing::before\{backdrop-filter:none!important/);
+  assert.doesNotMatch(inject, /wbs-panel--interacting/, 'panel blur must not be toggled off while scrolling');
+  assert.doesNotMatch(inject, /\.wbs-panel\.is-resizing::before\{backdrop-filter:none/, 'panel blur must not drop while resizing');
   assert.match(inject, /\.wbs-low-load \.wbs-panel,\.wbs-low-load \.wbs-panel::before,[^{]*\{backdrop-filter:none!important/);
 });
 
@@ -49,11 +49,12 @@ test('cards, switches, select triggers and wallpaper badges no longer nest backd
   assert.match(selectTrigger.slice(0, 500), /backdrop-filter:none !important/);
 });
 
-test('panel blur degrades during tab switches, panel scrolling and resizing', () => {
-  assert.match(inject, /function markPanelInteracting\(ms\) \{[\s\S]*?classList\.add\('wbs-panel--interacting'\)/);
-  assert.match(inject, /listen\(panel, 'scroll', function \(\) \{ markPanelInteracting\(140\); \}, \{ capture: true, passive: true \}\)/);
+test('panel glass stays stable during tab switches, panel scrolling and resizing', () => {
+  assert.doesNotMatch(inject, /function markPanelInteracting\(ms\)/);
+  assert.doesNotMatch(inject, /listen\(panel, 'scroll', function \(\) \{ markPanelInteracting\(140\); \}/);
   const switchTab = inject.slice(inject.indexOf('    function switchTab(name) {'), inject.indexOf('    var tabBtns'));
-  assert.match(switchTab, /if \(typeof markPanelInteracting === 'function'\) markPanelInteracting\(180\);/);
+  assert.doesNotMatch(switchTab, /markPanelInteracting/);
+  assert.match(inject, /\.wbs-panel\.is-resizing\{will-change:height\}/, 'resize still promotes the panel layer');
 });
 
 test('sleep pulse animates opacity only and respects reduced motion', () => {

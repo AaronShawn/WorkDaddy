@@ -20,9 +20,9 @@ const HOOK_ENDPOINT = 'http://127.0.0.1:9';
 const WATCH_POLL_MS = 5000;
 
 const CLIENT_TARGETS = [
-  { key: 'workbuddy', name: 'WorkBuddy（国内版）', dataRoot: path.join(os.homedir(), '.workbuddy') },
-  { key: 'workbuddy-ai', name: 'WorkBuddy AI', dataRoot: path.join(os.homedir(), '.workbuddy-ai') },
-  { key: 'codebuddy', name: 'WorkBuddy Code（CodeBuddy）', dataRoot: path.join(os.homedir(), '.codebuddy') },
+  { key: 'workbuddy', name: 'WorkBuddy（国内版）', dataRoot: path.join(os.homedir(), '.workbuddy'), defaultEndpoint: 'https://www.workbuddy.cn' },
+  { key: 'workbuddy-ai', name: 'WorkBuddy AI', dataRoot: path.join(os.homedir(), '.workbuddy-ai'), defaultEndpoint: 'https://www.workbuddy.ai' },
+  { key: 'codebuddy', name: 'WorkBuddy Code（CodeBuddy）', dataRoot: path.join(os.homedir(), '.codebuddy'), defaultEndpoint: 'https://www.workbuddy.cn' },
 ];
 
 // 四个 WorkDaddy 发行版各自只暴露自己对应客户端的更新开关。
@@ -114,7 +114,14 @@ function createClientUpdateGuard({ stateDir, targets: targetOverrides, profileId
     const resumed = [];
     for (const target of targets) {
       const entry = state[target.key];
-      if (!entry || entry.enabled !== true) continue;
+      if (!entry || entry.enabled !== true) {
+        // 状态里没有启用记录但端点仍指向不可达地址（状态文件被并发覆盖或旧版本遗留）：
+        // 自动恢复默认更新端点，避免开关显示关闭却一直拦截更新。
+        if (target.defaultEndpoint && readEndpoint(endpointFileFor(target)) === HOOK_ENDPOINT) {
+          try { writeEndpoint(endpointFileFor(target), target.defaultEndpoint); } catch (_) {}
+        }
+        continue;
+      }
       if (guardOnce(target)) resumed.push(target.key);
       schedule(target);
     }
@@ -142,6 +149,9 @@ function createClientUpdateGuard({ stateDir, targets: targetOverrides, profileId
     if (entry && entry.enabled === true && entry.originalEndpoint) {
       try { writeEndpoint(file, entry.originalEndpoint); } catch (_) {}
       log(`[client-update-guard] 已恢复 ${target.name} 原更新端点`);
+    } else if (readEndpoint(file) === HOOK_ENDPOINT && target.defaultEndpoint) {
+      try { writeEndpoint(file, target.defaultEndpoint); } catch (_) {}
+      log(`[client-update-guard] 已恢复 ${target.name} 默认更新端点`);
     }
     delete state[key];
     writeState(stateDir, state);

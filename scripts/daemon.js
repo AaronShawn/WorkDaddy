@@ -761,15 +761,19 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         挂载的客户端弹层（模型菜单等）永远停在初始不可见态，改为 0.01ms 时长
 //         的标准 reduced-motion 手法（动画立即完成、事件正常派发、终态保持）；
 //         新增「客户端自动更新」禁用（update-endpoint 守卫，恢复式拦截）与
-//         「额度窗口锚定」（目标恢复时刻到点提醒，存 wbs.quotaAnchor 域）；
+//         「额度重置锚点」（目标时刻到点提醒使用一次模型开启新窗口，存 wbs.quotaAnchor 域）；
 //         合并 PR #63（隐藏消息红点与手机 App 引导横幅开关）。
 // 1.17.4：修复面板上下滚动/切页/拖拽高度时背景短暂变透明（不再临时关闭面板毛玻璃）；
 //         「客户端自动更新」简化为单个「禁用更新」开关且每个发行版只展示自己的客户端；
 //         时间选择统一为官方 TimePicker 风格的自定义 UI（小时/分钟双列 + 此刻/确定）；
-//         免费模型额度徽标改为按可用模型数汇总（不再因单个模型耗尽显示 0%），未使用模型显示「今日未使用」。
+//         免费模型额度徽标改为按可用模型数汇总（不再因单个模型耗尽显示 0%），未使用模型显示「今日未使用」；
+//         额度重置锚点改为到点自动用已恢复满额的免费模型发送一条最小消息开启新窗口。
+// 1.17.5：修复「禁用更新」卡片比例/排版与其他设置卡不一致、隐藏消息红点未匹配官方
+//         `.msg-center-badge`/`.msg-center-dot` 类名、额度锚定提醒依赖模型额度轮询易漏报
+//         （改为独立 30 秒轮询 `/api/quota-anchor`），并自愈状态缺失时遗留的更新端点拦截。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.17.4';
-const DAEMON_BUILD_ID = 'release-1.17.4-scroll-blur-update-switch-timepicker';
+const DAEMON_VERSION = '1.17.5';
+const DAEMON_BUILD_ID = 'release-1.17.5-update-card-hide-badge-auto-anchor';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -10545,13 +10549,17 @@ function writeUpdatePrefs(prefs) {
   writeWorkbuddySettings(s);
 }
 
-// 额度窗口锚定：免费模型额度是 24 小时滚动窗口，恢复时刻 = 额度打满触发限流
-// 的那一刻 + 24h，由服务端计时不接受指定。想让恢复时刻落在每天固定的 T，
-// 唯一途径是在今天的 T 把额度用满（明天 T 恢复）。daemon 只负责到点提醒与
-// 状态展示，不自动消耗额度；去重记录同域保存。
+// 额度重置锚点：免费模型额度按 24 小时固定窗口计时，重置时刻 = 窗口开始 + 24h，
+// 由服务端计时不接受指定（不是把额度用满才重新计时）。想让重置落在每天固定的 T，
+// 需要在当前窗口结束后于 T 使用一次该模型来开启新窗口；daemon 到点自动新建一个任务，
+// 用已恢复满额的免费模型发送一条最小消息完成这件事。去重记录同域保存。
 const QUOTA_ANCHOR_NS = 'quotaAnchor';
 const QUOTA_ANCHOR_DUE_WINDOW_MS = 5 * 60 * 1000;
+const QUOTA_ANCHOR_AUTO_POLL_MS = 30 * 1000;
+const QUOTA_ANCHOR_PROMPT = '1+1=?';
 let quotaAnchorLastNotifiedDay = '';
+let quotaAnchorAutoSending = false;
+let quotaAnchorAutoSkipLogKey = '';
 
 function normalizeQuotaAnchorTime(value) {
   return typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? value : '';
@@ -10563,16 +10571,25 @@ function readQuotaAnchorPrefs() {
   return {
     enabled: ns.enabled === true,
     time: normalizeQuotaAnchorTime(ns.time) || '08:00',
+    lastAutoSentDay: typeof ns.lastAutoSentDay === 'string' ? ns.lastAutoSentDay : '',
+    lastAutoSentAt: Number(ns.lastAutoSentAt) > 0 ? Number(ns.lastAutoSentAt) : 0,
+    lastAutoSentModel: typeof ns.lastAutoSentModel === 'string' ? ns.lastAutoSentModel : '',
+    lastError: typeof ns.lastError === 'string' ? ns.lastError : '',
   };
 }
 
-function writeQuotaAnchorPrefs(prefs) {
+function writeQuotaAnchorPrefs(prefs = {}) {
   const s = readWorkbuddySettings();
   if (!s.wbs || typeof s.wbs !== 'object') s.wbs = {};
   const prior = (s.wbs[QUOTA_ANCHOR_NS] && typeof s.wbs[QUOTA_ANCHOR_NS] === 'object') ? s.wbs[QUOTA_ANCHOR_NS] : {};
+  const pickString = (value, fallback) => (typeof value === 'string' ? value : fallback);
   s.wbs[QUOTA_ANCHOR_NS] = Object.assign({}, prior, {
-    enabled: prefs.enabled === true,
-    time: normalizeQuotaAnchorTime(prefs.time) || '08:00',
+    enabled: prefs.enabled === undefined ? prior.enabled === true : prefs.enabled === true,
+    time: normalizeQuotaAnchorTime(prefs.time) || normalizeQuotaAnchorTime(prior.time) || '08:00',
+    lastAutoSentDay: pickString(prefs.lastAutoSentDay, pickString(prior.lastAutoSentDay, '')),
+    lastAutoSentAt: prefs.lastAutoSentAt === undefined ? (Number(prior.lastAutoSentAt) || 0) : (Number(prefs.lastAutoSentAt) || 0),
+    lastAutoSentModel: pickString(prefs.lastAutoSentModel, pickString(prior.lastAutoSentModel, '')),
+    lastError: pickString(prefs.lastError, pickString(prior.lastError, '')).slice(0, 200),
   });
   writeWorkbuddySettings(s);
 }
@@ -10593,10 +10610,7 @@ function quotaAnchorSnapshot(nowMs = Date.now()) {
   const anchorAt = quotaAnchorTodayMs(prefs.time, nowMs);
   const due = prefs.enabled && anchorAt > 0 && nowMs >= anchorAt && nowMs < anchorAt + QUOTA_ANCHOR_DUE_WINDOW_MS;
   const day = new Date(nowMs).toLocaleDateString('sv-SE');
-  if (due && quotaAnchorLastNotifiedDay !== day) {
-    quotaAnchorLastNotifiedDay = day;
-    try { writeQuotaAnchorPrefs({ ...prefs, notifiedDay: day }); } catch (_) {}
-  }
+  if (due && quotaAnchorLastNotifiedDay !== day) quotaAnchorLastNotifiedDay = day;
   return {
     enabled: prefs.enabled,
     time: prefs.time,
@@ -10604,7 +10618,86 @@ function quotaAnchorSnapshot(nowMs = Date.now()) {
     anchorAt: due ? anchorAt : 0,
     restoreAt: due ? anchorAt + 24 * 3600 * 1000 : 0,
     notifiedDay: quotaAnchorLastNotifiedDay,
+    autoSentDay: prefs.lastAutoSentDay,
+    autoSentAt: prefs.lastAutoSentAt,
+    autoSentModel: prefs.lastAutoSentModel,
+    autoError: prefs.lastError,
   };
+}
+
+// 选择一个已恢复满额（或未开始计时）的免费模型，用于到点自动发送。
+async function pickQuotaAnchorFreeModel(nowMs = Date.now()) {
+  if (PROFILE.kind !== 'workbuddy') return '';
+  const quota = await modelQuotaService.resolve().catch(() => null);
+  const models = quota && Array.isArray(quota.models) ? quota.models : [];
+  const free = models.filter((m) => m && m.id && typeof m.remainPercent === 'number' && (m.freeId || m.creditRate === 0));
+  const ready = free.find((m) => m.remainPercent >= 100 || (Number(m.resetAt) > 0 && Number(m.resetAt) <= nowMs));
+  return ready ? ready.id : '';
+}
+
+// 到点自动发送一条极小消息：新建任务 → 选免费模型 → 发送；不抢占正在生成的对话。
+async function sendQuotaAnchorPing(modelId) {
+  if (!cdp.connected) throw new Error('CDP 未连接');
+  if (PROFILE.kind !== 'workbuddy') throw new Error('当前客户端不支持免费额度锚定');
+  const account = currentAccount();
+  const accountUid = account && account.uid;
+  if (!accountUid) throw new Error('没有可用账号');
+  const busy = await cdpSend('Runtime.evaluate', { expression: buildBusyExpr(), returnByValue: true }).catch(() => null);
+  if (busy && busy.result && busy.result.value === true) throw new Error('当前会话正在生成回复，稍后重试');
+  if (automationAgentCreating) throw new Error('正在创建会话，稍后重试');
+  automationAgentCreating = true;
+  const release = await acquireAutomationInput();
+  try {
+    await ensureAutomationNewTask();
+    const selection = await selectAutomationModelById(modelId, { accountUid });
+    try {
+      await acSendPhrase(QUOTA_ANCHOR_PROMPT, { requireEmpty: true });
+    } finally {
+      try { await restoreAutomationNewTaskPreference(selection); } catch (_) {}
+    }
+    return { model: selection.model || modelId };
+  } finally {
+    release();
+    automationAgentCreating = false;
+  }
+}
+
+async function runQuotaAnchorAutoSend(nowMs = Date.now()) {
+  if (quotaAnchorAutoSending) return;
+  const prefs = readQuotaAnchorPrefs();
+  if (!prefs.enabled) return;
+  const anchorAt = quotaAnchorTodayMs(prefs.time, nowMs);
+  const due = anchorAt > 0 && nowMs >= anchorAt && nowMs < anchorAt + QUOTA_ANCHOR_DUE_WINDOW_MS;
+  if (!due) return;
+  const day = new Date(nowMs).toLocaleDateString('sv-SE');
+  if (prefs.lastAutoSentDay === day) return;
+  if (!cdp.connected) return;
+  quotaAnchorAutoSending = true;
+  try {
+    const modelId = await pickQuotaAnchorFreeModel(nowMs);
+    if (!modelId) {
+      const key = day + ':' + prefs.time + ':no-model';
+      if (quotaAnchorAutoSkipLogKey !== key) {
+        quotaAnchorAutoSkipLogKey = key;
+        log('[quota-anchor] 到点但没有已恢复满额的免费模型，稍后重试');
+      }
+      return;
+    }
+    const sent = await sendQuotaAnchorPing(modelId);
+    const current = readQuotaAnchorPrefs();
+    writeQuotaAnchorPrefs({ ...current, lastAutoSentDay: day, lastAutoSentAt: Date.now(), lastAutoSentModel: sent.model || modelId, lastError: '' });
+    quotaAnchorAutoSkipLogKey = '';
+    log(`[quota-anchor] 已自动发送一条消息开启新的 24 小时窗口 model=${sent.model || modelId}`);
+  } catch (error) {
+    const message = String(error && error.message || error).slice(0, 200);
+    const current = readQuotaAnchorPrefs();
+    if (current.lastError !== message) {
+      try { writeQuotaAnchorPrefs({ ...current, lastError: message }); } catch (_) {}
+    }
+    log(`[quota-anchor] 自动发送未完成: ${message}`);
+  } finally {
+    quotaAnchorAutoSending = false;
+  }
 }
 
 function buildAskRuleBlock() {
@@ -15719,8 +15812,10 @@ function handleApi(req, res) {
       if (body && body.time !== undefined && !normalizeQuotaAnchorTime(body.time)) {
         return json(res, 400, { ok: false, error: '时刻格式必须是 HH:MM' });
       }
-      writeQuotaAnchorPrefs({ enabled, time });
+      const resetAuto = (body && body.time !== undefined && time !== cur.time) || (body && body.enabled === true && !cur.enabled);
+      writeQuotaAnchorPrefs({ enabled, time, ...(resetAuto ? { lastAutoSentDay: '', lastAutoSentAt: 0, lastAutoSentModel: '', lastError: '' } : {}) });
       quotaAnchorLastNotifiedDay = '';
+      if (enabled) setTimeout(() => { runQuotaAnchorAutoSend().catch(() => {}); }, 0);
       return json(res, 200, { ok: true, ...quotaAnchorSnapshot() });
     }).catch((error) => json(res, 400, { ok: false, error: String(error && error.message || error).slice(0, 200) }));
   }
@@ -19470,6 +19565,13 @@ repairMissingSessionWorkspaces().catch((error) => log('[sessions-cwd-repair] 启
 const clientUpdateGuardResume = CLIENT_UPDATE_GUARD.resume();
 if (clientUpdateGuardResume.resumed.length) {
   log(`[client-update-guard] 已恢复客户端更新拦截: ${clientUpdateGuardResume.resumed.join(', ')}`);
+}
+// 额度重置锚点：每 30 秒检查是否到点并自动发送一条最小消息（仅 WorkBuddy 免费模型）。
+if (PROFILE.kind === 'workbuddy') {
+  const quotaAnchorAutoTimer = setInterval(() => { runQuotaAnchorAutoSend().catch(() => {}); }, QUOTA_ANCHOR_AUTO_POLL_MS);
+  quotaAnchorAutoTimer.unref && quotaAnchorAutoTimer.unref();
+  const quotaAnchorAutoKick = setTimeout(() => { runQuotaAnchorAutoSend().catch(() => {}); }, 5000);
+  quotaAnchorAutoKick.unref && quotaAnchorAutoKick.unref();
 }
 const sessionCwdRepairTimer = setInterval(() => {
   repairMissingSessionWorkspaces().catch((error) => log('[sessions-cwd-repair] 定时修复失败: ' + error.message));

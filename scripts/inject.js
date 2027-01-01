@@ -3590,17 +3590,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '禁用': 'Disable',
     '已禁用客户端自动更新': 'Client auto-update disabled',
     '已恢复客户端自动更新': 'Client auto-update restored',
-    '额度窗口锚定': 'Quota window anchoring',
+    '额度重置锚点': 'Quota reset anchor',
     '参数必须是包含 key 与 enabled 的对象': 'Request body must include key and enabled',
     '未知的客户端更新目标': 'Unknown client update target',
     '时刻格式必须是 HH:MM': 'Time must be in HH:MM format',
-    '免费模型额度是 24 小时滚动窗口：几点把额度用满，第二天几点恢复。设置目标恢复时刻，到点提醒你用满额度，让新额度固定落在想要的时间': 'Free-model quota uses a 24-hour rolling window: whenever you exhaust it is when it resets the next day. Set a target reset time and get a reminder to exhaust the quota on schedule so fresh quota lands exactly when you want',
+    '免费模型额度按 24 小时固定窗口重置：到目标时刻会自动用已恢复满额的免费模型发送一条最小消息开启新窗口，让重置时间固定在这个时刻。仅发送一条极小消息用于开启窗口': 'Free-model quota resets on a fixed 24-hour window: at the target time WorkDaddy automatically sends one tiny message with a free model that has reset to full, starting a new window and pinning the reset time there. Only one minimal message is sent to start the window',
     '目标恢复时刻': 'Target reset time',
-    '每天这个时刻提醒你锚定窗口，次日该时刻恢复满额': 'A daily reminder at this time helps you anchor the window; full quota returns at this time the next day',
-    '额度窗口锚定已开启：': 'Quota window anchoring enabled: ',
-    '，到点提醒你用满额度': ', with a reminder to exhaust the quota on schedule',
-    '额度窗口锚定：现在是': 'Quota window anchoring: it is now ',
-    '，把想锚定的免费模型额度用满，明天这个时刻将恢复满额': ' — exhaust the free models you want to anchor now, and full quota returns at this time tomorrow',
+    '每天这个时刻自动发送一条消息，锚定新的 24 小时窗口': 'Automatically send one message at this time each day to anchor a new 24-hour window',
+    '额度重置锚点已开启：': 'Quota reset anchor enabled: ',
+    '，到点自动发送一条消息开启新窗口': ', with an automatic message at the target time to start a new window',
+    '额度重置锚点：已自动用': 'Quota reset anchor: automatically used ',
+    '免费模型': 'a free model',
+    '发送一条消息，新的 24 小时窗口明天此时重置': ' to send one message; the new 24-hour window resets at this time tomorrow',
+    '额度重置锚点自动发送失败：': 'Quota reset anchor auto-send failed: ',
     '调试连接时会默认显示右上角 CPU/FPS 浮窗，默认关闭隐藏': 'Shows the top-right CPU/FPS overlay during debug connections; hidden by default',
     '显示右上角 CPU/FPS 浮窗': 'Show top-right CPU/FPS overlay',
     '回复底部导出按钮': 'Reply footer export button',
@@ -16078,13 +16080,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<label class="wbs-switch"><input type="checkbox" id="wbs-show-perf-monitor"><span class="wbs-switch-slider"></span></label></div>' +
         '<div class="wbs-ask-row"><label class="wbs-ask-label" for="wbs-hide-msg-nags">隐藏消息红点与手机 App 引导横幅<span class="wbs-ask-hint">隐藏左下角消息中心铃铛的未读红点/数字，以及输入框上方的「扫码下载手机 App」横幅；消息仍可在消息中心查看</span></label>' +
         '<label class="wbs-switch"><input type="checkbox" id="wbs-hide-msg-nags"><span class="wbs-switch-slider"></span></label></div></div>' +
-        '<div class="wbs-pcard" id="wbs-update-guard-card">' +
+        '<div class="wbs-pcard wbs-fab-settings" id="wbs-update-guard-card">' +
         '<div class="wbs-ask-row"><label class="wbs-ask-label" for="wbs-update-guard-enabled">禁用更新<span class="wbs-ask-hint">阻止客户端自动更新，不影响登录与对话</span></label>' +
         '<label class="wbs-switch"><input type="checkbox" id="wbs-update-guard-enabled"><span class="wbs-switch-slider"></span></label></div></div>' +
-        '<div class="wbs-pcard" id="wbs-quota-anchor-card">' +
-        '<div class="wbs-ask-row"><label class="wbs-ask-label" for="wbs-quota-anchor-enabled"><span id="wbs-quota-anchor-title"></span><span class="wbs-ask-hint">免费模型额度是 24 小时滚动窗口：几点把额度用满，第二天几点恢复。设置目标恢复时刻，到点提醒你用满额度，让新额度固定落在想要的时间</span></label>' +
+        '<div class="wbs-pcard wbs-fab-settings" id="wbs-quota-anchor-card">' +
+        '<div class="wbs-ask-row"><label class="wbs-ask-label" for="wbs-quota-anchor-enabled"><span id="wbs-quota-anchor-title"></span><span class="wbs-ask-hint">免费模型额度按 24 小时固定窗口重置：到目标时刻会自动用已恢复满额的免费模型发送一条最小消息开启新窗口，让重置时间固定在这个时刻。仅发送一条极小消息用于开启窗口</span></label>' +
         '<label class="wbs-switch"><input type="checkbox" id="wbs-quota-anchor-enabled"><span class="wbs-switch-slider"></span></label></div>' +
-        '<div class="wbs-ask-row"><label class="wbs-ask-label" for="wbs-quota-anchor-time">目标恢复时刻<span class="wbs-ask-hint">每天这个时刻提醒你锚定窗口，次日该时刻恢复满额</span></label>' +
+        '<div class="wbs-ask-row"><label class="wbs-ask-label" for="wbs-quota-anchor-time">目标恢复时刻<span class="wbs-ask-hint">每天这个时刻自动发送一条消息，锚定新的 24 小时窗口</span></label>' +
         '<input type="time" id="wbs-quota-anchor-time" value="08:00" aria-label="目标恢复时刻"></div></div>' +
         (codeBuddyTheme ? '<div class="wbs-pcard" id="wbs-native-theme-card">' +
         '<div class="wbs-pcard-title">主题外观</div>' +
@@ -17088,7 +17090,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
       function bindQuotaAnchorCard() {
         var titleEl = themePane.querySelector('#wbs-quota-anchor-title');
-        if (titleEl) titleEl.textContent = t('额度窗口锚定');
+        if (titleEl) titleEl.textContent = t('额度重置锚点');
         var enabledInput = themePane.querySelector('#wbs-quota-anchor-enabled');
         var timeInput = themePane.querySelector('#wbs-quota-anchor-time');
         if (!enabledInput || !timeInput) return;
@@ -17103,7 +17105,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           }).then(function (d) {
             saving = false;
             if (!alive || !d || !d.ok) throw new Error(d && d.error || t('请求失败'));
-            if (d.enabled) toast(t('额度窗口锚定已开启：') + d.time + t('，到点提醒你用满额度'), false, root);
+            try { localStorage.removeItem('workdaddy.quota-anchor-notified.' + PROFILE_ID); } catch (_) {}
+            if (d.enabled) toast(t('额度重置锚点已开启：') + d.time + t('，到点自动发送一条消息开启新窗口'), false, root);
+            if (typeof checkQuotaAnchorReminder === 'function') checkQuotaAnchorReminder();
           }).catch(function (err) {
             saving = false;
             if (alive) toast(t('设置失败: ') + (err && err.message || ''), true, root);
@@ -17817,22 +17821,34 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var rm = mins % 60;
         return hrs + 'h' + (rm ? rm + 'm' : '') + ' 后重置';
       }
+      function checkQuotaAnchorReminder() {
+        if (!alive) return;
+        api('/api/quota-anchor').then(function (d) {
+          if (!alive || !d || !d.ok || !d.enabled || !d.due) return;
+          try {
+            var anchorKey = 'workdaddy.quota-anchor-notified.' + PROFILE_ID;
+            var today = new Date().toLocaleDateString('sv-SE');
+            if (d.autoSentDay === today) {
+              if (localStorage.getItem(anchorKey) === today) return;
+              localStorage.setItem(anchorKey, today);
+              toast(t('额度重置锚点：已自动用') + (d.autoSentModel || t('免费模型')) + t('发送一条消息，新的 24 小时窗口明天此时重置'), false, root);
+              return;
+            }
+            if (d.autoError) {
+              var errorKey = anchorKey + '.error';
+              if (localStorage.getItem(errorKey) === today) return;
+              localStorage.setItem(errorKey, today);
+              toast(t('额度重置锚点自动发送失败：') + d.autoError, true, root);
+            }
+          } catch (_) {}
+        }).catch(function () {});
+      }
       function refreshQuotaOnly(force) {
         if (!quotaCapsule || !alive || (!force && document.hidden)) return;
         if (!force && typeof lowLoadEnabled === 'function' && lowLoadEnabled()) return;
         if (typeof extraRequestOff === 'function' && extraRequestOff('modelQuota')) { quotaCapsule.hidden = true; return; }
         api('/api/model-quota').then(function (d) {
           if (!alive || !d || !d.ok) return;
-          if (d.quotaAnchor && d.quotaAnchor.due) {
-            try {
-              var anchorKey = 'workdaddy.quota-anchor-notified.' + PROFILE_ID;
-              var today = new Date().toLocaleDateString('sv-SE');
-              if (localStorage.getItem(anchorKey) !== today) {
-                localStorage.setItem(anchorKey, today);
-                toast(t('额度窗口锚定：现在是') + ' ' + d.quotaAnchor.time + t('，把想锚定的免费模型额度用满，明天这个时刻将恢复满额'), false, root);
-              }
-            } catch (_) {}
-          }
           var models = Array.isArray(d.models) ? d.models : [];
           var freeRows = models.filter(function (m) { return m && typeof m.remainPercent === 'number' && (m.freeId || m.creditRate === 0); });
           var pick = null;
@@ -17880,7 +17896,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         });
       }
       function onCtxVisibility() {
-        if (!document.hidden) { refreshCtxOnly(true); refreshSumOnly(true); refreshQuotaOnly(false); }
+        if (!document.hidden) { refreshCtxOnly(true); refreshSumOnly(true); refreshQuotaOnly(false); checkQuotaAnchorReminder(); }
       }
       document.addEventListener('visibilitychange', onCtxVisibility);
       window.__wbsRefreshCtxCapsule = function () { refreshCtxOnly(true); refreshSumOnly(true); refreshQuotaOnly(true); };
@@ -17900,9 +17916,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var ctxFastTimer = setInterval(function () {
         if (ctxLastSumData && ctxLastSumData.index && ctxLastSumData.index.state === 'building') refreshSumOnly(false);
       }, 5000);
+      var quotaAnchorTimer = setInterval(checkQuotaAnchorReminder, 30000);
       refreshCtxOnly(true);
       refreshSumOnly(true);
       refreshQuotaOnly(true);
+      checkQuotaAnchorReminder();
       registerDisposer(function () {
         document.removeEventListener('visibilitychange', onCtxVisibility);
         clearInterval(ctxTimer);
@@ -17910,6 +17928,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         clearInterval(ctxSumTimer);
         clearInterval(ctxQuotaTimer);
         clearInterval(ctxFastTimer);
+        clearInterval(quotaAnchorTimer);
         if (window.__wbsRefreshCtxCapsule) { try { delete window.__wbsRefreshCtxCapsule; } catch (_) {} }
       });
     }
@@ -25334,7 +25353,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     'html[data-wbs-low-load="1"] #root{background:var(--wb-bg-primary,#1f1f1f) !important}',
     'html[data-wbs-low-load="1"] #wbs-video-wallpaper,html[data-wbs-low-load="1"] .wbs-bg-video,html[data-wbs-low-load="1"] .wbs-video-wallpaper{display:none!important}',
     'html:not([data-wbs-show-perf-monitor="1"]) .workbuddy-performance-monitor,html:not([data-wbs-show-perf-monitor="1"]) [data-testid="performance-monitor"]{display:none!important}',
-    'html[data-wbs-hide-msg-nags="1"] .msg-center-bell-btn .wb-badge-wrapper__indicator,html[data-wbs-hide-msg-nags="1"] .conversation-long-task-guide{display:none!important}',
+    'html[data-wbs-hide-msg-nags="1"] .msg-center-bell-btn .msg-center-badge,html[data-wbs-hide-msg-nags="1"] .msg-center-bell-btn .msg-center-dot,html[data-wbs-hide-msg-nags="1"] .msg-center-bell-btn .wb-badge-wrapper__indicator,html[data-wbs-hide-msg-nags="1"] .conversation-long-task-guide{display:none!important}',
     '.wbs-sess-official-scope{display:inline-flex;align-items:center;gap:4px;height:30px}.wbs-sess-toolbar-row-actions .wbs-sess-official-scope{flex:0 0 auto;max-width:100%}.wbs-sess-official-scope[hidden]{display:none!important}.wbs-sess-official-scope .wbs-sess-scope-select{height:30px;padding:0 8px;font-size:11px;border-radius:8px}.wbs-sess-official-group{border:1px solid var(--wb-border-subtle,#e5e5e5);border-radius:10px;padding:9px 10px;margin-bottom:8px;background:var(--wb-bg-secondary,#fff)}.wbs-sess-official-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.wbs-sess-official-name{font-size:12px;font-weight:700;color:var(--wb-color-text-primary,#1f1f1f);overflow-wrap:anywhere}.wbs-sess-official-meta{margin-top:4px;font-size:11px;line-height:1.5;color:var(--wb-color-text-secondary,#666);overflow-wrap:anywhere}.wbs-sess-official-actions{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:6px}',
     '.wbs-sess-search-row{flex-wrap:nowrap}.wbs-sess-search-input{flex:1 1 150px;min-width:0;height:28px;box-sizing:border-box;padding:0 9px;border:1px solid var(--wb-border-subtle,#e5e5e5);border-radius:7px;background:var(--wb-bg-secondary,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;font-size:11px;outline:none}.wbs-sess-search-input:focus{border-color:var(--wb-accent-blue,#4f86ff)}.wbs-sess-search-result{cursor:default;align-items:flex-start}.wbs-sess-search-snippet{display:block;margin-top:3px;font-size:11px;line-height:1.45;color:var(--wb-color-text-secondary,#666);overflow-wrap:anywhere}.wbs-transfer-attachment-option{margin-bottom:8px}.wbs-account-pool-list{display:flex;flex-direction:column;gap:6px;max-height:270px;overflow:auto;margin:4px 0 10px}.wbs-account-pool-product{font-size:11px;font-weight:600;color:var(--wb-color-text-secondary,#666);margin-top:4px}.wbs-account-pool-empty{padding:14px 0;text-align:center;color:var(--wb-color-text-secondary,#666);font-size:12px}',
     '.wbs-sess-toolbar .wbs-sess-viewseg{flex:0 0 auto;height:30px;box-sizing:border-box;padding:2px;gap:1px}',

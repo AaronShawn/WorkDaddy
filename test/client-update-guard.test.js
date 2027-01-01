@@ -95,6 +95,23 @@ test('each WorkDaddy profile only exposes its own client update target', t => {
   unknownGuard.stop();
 });
 
+test('orphaned hook endpoint is restored to default when state is missing', t => {
+  const fx = fixture(t);
+  const targets = [{ key: 'demo', name: 'Demo Client', dataRoot: fx.clientRoot, defaultEndpoint: 'https://www.workbuddy.example' }];
+  fs.writeFileSync(fx.file, JSON.stringify({ endpoint: HOOK_ENDPOINT }));
+  fs.mkdirSync(fx.stateDir, { recursive: true });
+  fs.writeFileSync(path.join(fx.stateDir, 'client-update-guard.json'), JSON.stringify({ targets: {} }));
+  const guard = createClientUpdateGuard({ stateDir: fx.stateDir, targets });
+  guard.resume();
+  assert.equal(JSON.parse(fs.readFileSync(fx.file, 'utf8')).endpoint, 'https://www.workbuddy.example', 'resume self-heals orphaned hook');
+  guard.stop();
+  fs.writeFileSync(fx.file, JSON.stringify({ endpoint: HOOK_ENDPOINT }));
+  const guard2 = createClientUpdateGuard({ stateDir: fx.stateDir, targets });
+  guard2.setEnabled('demo', false);
+  assert.equal(JSON.parse(fs.readFileSync(fx.file, 'utf8')).endpoint, 'https://www.workbuddy.example', 'disable self-heals orphaned hook');
+  guard2.stop();
+});
+
 test('daemon routes expose the guard and quota anchor with safe defaults', () => {
   const daemon = fs.readFileSync(path.join(__dirname, '../scripts/daemon.js'), 'utf8');
   assert.match(daemon, /const \{ createClientUpdateGuard \} = require\('\.\/client-update-guard\.js'\);/);
@@ -105,6 +122,10 @@ test('daemon routes expose the guard and quota anchor with safe defaults', () =>
   assert.match(daemon, /if \(req\.method === 'GET' && p === '\/api\/quota-anchor'\)/);
   assert.match(daemon, /if \(req\.method === 'POST' && p === '\/api\/quota-anchor'\)/);
   assert.match(daemon, /quotaAnchor: quotaAnchorSnapshot\(\)/);
+  assert.match(daemon, /async function runQuotaAnchorAutoSend\(/);
+  assert.match(daemon, /async function sendQuotaAnchorPing\(modelId\)/);
+  assert.match(daemon, /lastAutoSentDay/);
+  assert.match(daemon, /setInterval\(\(\) => \{ runQuotaAnchorAutoSend\(\)/);
   assert.match(daemon, /const QUOTA_ANCHOR_DUE_WINDOW_MS = 5 \* 60 \* 1000;/);
   assert.match(daemon, /normalizeQuotaAnchorTime\(ns\.time\) \|\| '08:00'/);
   assert.doesNotMatch(daemon, /HOOK_ENDPOINT: '\s*$/, 'hook endpoint must not be empty');
@@ -113,6 +134,8 @@ test('daemon routes expose the guard and quota anchor with safe defaults', () =>
 test('panel exposes a single disable-update switch and quota-anchor card with i18n and deduped due toast', () => {
   const inject = fs.readFileSync(path.join(__dirname, '../scripts/inject.js'), 'utf8');
   assert.match(inject, /id="wbs-update-guard-card"/);
+  assert.match(inject, /class="wbs-pcard wbs-fab-settings" id="wbs-update-guard-card"/);
+  assert.match(inject, /class="wbs-pcard wbs-fab-settings" id="wbs-quota-anchor-card"/);
   assert.match(inject, /id="wbs-update-guard-enabled"/);
   assert.doesNotMatch(inject, /id="wbs-update-guard-list"/, 'only the current client switch is shown, not a multi-client list');
   assert.match(inject, /'禁用更新': 'Disable updates'/);
@@ -122,12 +145,17 @@ test('panel exposes a single disable-update switch and quota-anchor card with i1
   assert.match(inject, /id="wbs-quota-anchor-enabled"/);
   assert.match(inject, /id="wbs-quota-anchor-time"/);
   assert.match(inject, /api\('\/api\/quota-anchor'/);
-  assert.match(inject, /'免费模型额度是 24 小时滚动窗口：几点把额度用满，第二天几点恢复。设置目标恢复时刻，到点提醒你用满额度，让新额度固定落在想要的时间': '/);
-  assert.match(inject, /'额度窗口锚定：现在是': '/);
+  assert.match(inject, /'免费模型额度按 24 小时固定窗口重置：到目标时刻会自动用已恢复满额的免费模型发送一条最小消息开启新窗口，让重置时间固定在这个时刻。仅发送一条极小消息用于开启窗口': '/);
+  assert.match(inject, /'额度重置锚点：已自动用': '/);
+  assert.match(inject, /'额度重置锚点自动发送失败：': '/);
   assert.equal(inject.split("id=\"wbs-quota-anchor-enabled\"").length - 1, 1, 'single quota-anchor switch control');
-  const toastBlock = inject.match(/if \(d\.quotaAnchor && d\.quotaAnchor\.due\) \{[\s\S]{0,900}?\} catch \(_\) \{\}/);
-  assert.ok(toastBlock, 'due toast is deduped per day via localStorage');
-  assert.match(toastBlock[0], /localStorage\.getItem\(anchorKey\) !== today/);
+  const reminderBlock = inject.match(/function checkQuotaAnchorReminder\(\) \{[\s\S]{0,1400}?\} catch \(_\) \{\}/);
+  assert.ok(reminderBlock, 'quota-anchor reminder is polled independently of model-quota');
+  assert.match(reminderBlock[0], /api\('\/api\/quota-anchor'\)/);
+  assert.match(reminderBlock[0], /localStorage\.getItem\(anchorKey\) === today/);
+  assert.match(inject, /var quotaAnchorTimer = setInterval\(checkQuotaAnchorReminder, 30000\);/);
+  assert.match(inject, /html\[data-wbs-hide-msg-nags="1"\] \.msg-center-bell-btn \.msg-center-badge/);
+  assert.match(inject, /html\[data-wbs-hide-msg-nags="1"\] \.msg-center-bell-btn \.msg-center-dot/);
 });
 
 test('panel time inputs use one shared custom time picker UI', () => {

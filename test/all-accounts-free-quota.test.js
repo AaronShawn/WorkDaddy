@@ -108,7 +108,7 @@ test('daemon exposes all-accounts free quota route and panel renders a per-accou
   assert.match(daemonSource, /if \(req\.method === 'GET' && p === '\/api\/model-quota\/all'\)/);
   assert.match(daemonSource, /modelQuotaService\.resolveAllAccounts\(\)/);
   assert.match(daemonSource, /readAnyAccountToken: readAnyAccountBackupTokenForQuota/);
-  assert.match(daemonSource, /const DAEMON_VERSION = '1\.17\.2';/);
+  assert.match(daemonSource, /const DAEMON_VERSION = '1\.17\.3';/);
   assert.match(injectSource, /api\('\/api\/model-quota\/all'\)/);
   assert.match(injectSource, /function freeQuotaBadgeHtml\(a\)/);
   assert.match(injectSource, /function freeQuotaPopoverHtml\(account\)/);

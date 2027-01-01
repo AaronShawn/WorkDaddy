@@ -25004,10 +25004,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-sess-auto-all-switch{gap:6px;padding:0 6px 0 8px}',
     '.wbs-sess-auto-all.active .wbs-sess-auto-switch{background:var(--wb-button-primary-bg,#1f1f1f)}',
     '.wbs-sess-auto-all.active .wbs-sess-auto-switch span{transform:translateX(10px);background:var(--wb-button-primary-fg,#fff)}',
-    '.wbs-low-load .wbs-panel,.wbs-low-load .wbs-panel::before,.wbs-low-load .wbs-modal,.wbs-low-load .wbs-login-modal,.wbs-low-load .wbs-password-modal{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}.wbs-low-load *{animation:none!important;transition:none!important;scroll-behavior:auto!important}.wbs-low-load .wbs-bg-video,.wbs-low-load .wbs-video-wallpaper{display:none!important}',
+    '.wbs-low-load .wbs-panel,.wbs-low-load .wbs-panel::before,.wbs-low-load .wbs-modal,.wbs-low-load .wbs-login-modal,.wbs-low-load .wbs-password-modal{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}.wbs-low-load *{animation-duration:0.01ms!important;animation-iteration-count:1!important;transition-duration:0.01ms!important;scroll-behavior:auto!important}.wbs-low-load .wbs-bg-video,.wbs-low-load .wbs-video-wallpaper{display:none!important}',
     // 低负载模式覆盖整页壁纸与玻璃：主题补丁多为高特异性 !important 规则，
     // 用 :not(#…) 提升选择器优先级，确保毛玻璃与动画真正关闭。
-    'html[data-wbs-low-load="1"] body *:not(#__wbs_low_load_never__),html[data-wbs-low-load="1"] body *:not(#__wbs_low_load_never__)::before,html[data-wbs-low-load="1"] body *:not(#__wbs_low_load_never__)::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;animation:none!important;transition:none!important;scroll-behavior:auto!important}',
+    // 动画用 0.01ms 时长而不是 animation:none：保留 animation-name 与
+    // transition-property，让动画立即完成、animationend/transitionend 正常
+    // 派发、fill-mode 终态保持——客户端弹层（模型菜单等）靠 animationend
+    // 挂载显示，animation:none 会让它们永远停在初始不可见态（issue #64）。
+    'html[data-wbs-low-load="1"] body *:not(#__wbs_low_load_never__),html[data-wbs-low-load="1"] body *:not(#__wbs_low_load_never__)::before,html[data-wbs-low-load="1"] body *:not(#__wbs_low_load_never__)::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;animation-duration:0.01ms!important;animation-iteration-count:1!important;transition-duration:0.01ms!important;scroll-behavior:auto!important}',
     'html[data-wbs-low-load="1"] #root{background:var(--wb-bg-primary,#1f1f1f) !important}',
     'html[data-wbs-low-load="1"] #wbs-video-wallpaper,html[data-wbs-low-load="1"] .wbs-bg-video,html[data-wbs-low-load="1"] .wbs-video-wallpaper{display:none!important}',
     'html:not([data-wbs-show-perf-monitor="1"]) .workbuddy-performance-monitor,html:not([data-wbs-show-perf-monitor="1"]) [data-testid="performance-monitor"]{display:none!important}',

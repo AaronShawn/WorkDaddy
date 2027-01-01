@@ -757,12 +757,15 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.17.2：修复 issue #61——CodeBuddy projects/<workspace> 目录名由工作区路径生成、可能含空格，
 //         原先用会话 ID 的 validId 校验导致带空格工作区的会话大小全部显示 0 B 且原生转录/快照/
 //         复制/统计全部丢失；新增 validWorkspaceName 仅拒绝隐藏目录与控制字符/路径分隔符。
-// 1.17.3：新增「客户端自动更新」禁用（update-endpoint 守卫，恢复式拦截）与
+// 1.17.3：修复 issue #64——低负载模式整页 animation:none 会让依赖 animationend
+//         挂载的客户端弹层（模型菜单等）永远停在初始不可见态，改为 0.01ms 时长
+//         的标准 reduced-motion 手法（动画立即完成、事件正常派发、终态保持）；
+//         新增「客户端自动更新」禁用（update-endpoint 守卫，恢复式拦截）与
 //         「额度窗口锚定」（目标恢复时刻到点提醒，存 wbs.quotaAnchor 域）；
 //         合并 PR #63（隐藏消息红点与手机 App 引导横幅开关）。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
 const DAEMON_VERSION = '1.17.3';
-const DAEMON_BUILD_ID = 'release-1.17.3-update-guard-quota-anchor';
+const DAEMON_BUILD_ID = 'release-1.17.3-update-guard-anchor-model-menu';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.

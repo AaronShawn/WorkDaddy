@@ -12,7 +12,8 @@ const { DEFAULT_GLASS_STYLE } = require('../scripts/glass-presets.js');
 test('low-load mode disables page-wide glass, animations, wallpaper and video', () => {
   assert.match(inject, /function applyLowLoad\(enabled\) \{[\s\S]*?docEl\.setAttribute\('data-wbs-low-load', '1'\)[\s\S]*?docEl\.removeAttribute\('data-wbs-low-load'\)/);
   assert.match(inject, /function applyLowLoad\(enabled\) \{[\s\S]*?window\.__wbsVideoRuntime\.play\(\)/);
-  assert.match(inject, /html\[data-wbs-low-load="1"\] body \*:not\(#__wbs_low_load_never__\),html\[data-wbs-low-load="1"\] body \*:not\(#__wbs_low_load_never__\)::before,html\[data-wbs-low-load="1"\] body \*:not\(#__wbs_low_load_never__\)::after\{[^}]*backdrop-filter:none!important[^}]*animation:none!important/);
+  assert.match(inject, /html\[data-wbs-low-load="1"\] body \*:not\(#__wbs_low_load_never__\),html\[data-wbs-low-load="1"\] body \*:not\(#__wbs_low_load_never__\)::before,html\[data-wbs-low-load="1"\] body \*:not\(#__wbs_low_load_never__\)::after\{[^}]*backdrop-filter:none!important[^}]*animation-duration:0\.01ms!important[^}]*animation-iteration-count:1!important[^}]*transition-duration:0\.01ms!important/);
+  assert.doesNotMatch(inject, /data-wbs-low-load="1"\] body \*[^{]*\{[^}]*animation:none!important/, 'animation:none breaks client popovers that mount on animationend (issue #64)');
   assert.match(inject, /html\[data-wbs-low-load="1"\] #root\{background:var\(--wb-bg-primary/);
   assert.match(inject, /html\[data-wbs-low-load="1"\] #wbs-video-wallpaper[^}]*display:none!important/);
   assert.match(wallpaperVideo, /getAttribute\('data-wbs-low-load'\) === '1'\) return;/);
